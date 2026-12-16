@@ -1,6 +1,6 @@
 """FastAPI app: characters, storyboard, job queue, live status over WebSocket.
 
-Run: uvicorn --factory studio.app:create_default --port 8765
+Run: uvicorn --factory studio.app:create_default --port 8790
 """
 import asyncio
 import random

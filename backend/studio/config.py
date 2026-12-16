@@ -16,7 +16,7 @@ def defaults() -> dict:
         "flux2_model": str(D / "FLUX2-Klein-4B"),
         "ltx_model": str(D / "MLX-VIDEO" / "ltx-2.3-mlx-q4"),
         "data_dir": str(APP / "studio_data"),
-        "port": 8765,
+        "port": 8790,
     }
 
 
