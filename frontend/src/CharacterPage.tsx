@@ -98,7 +98,8 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
 
   let main: { label: string; run: () => void; disabled?: boolean } | null = null
   if (!c.locked) {
-    if (!c.hero) main = { label: heroPending ? 'กำลังสร้างหน้าตัวละคร…' : 'สร้างหน้าตัวละคร', disabled: !!heroPending || !c.description, run: () => call('POST', `/api/characters/${c.id}/hero`, { count, seed: s }) }
+    if (!c.hero && c.hero_candidates.length && !heroPending) main = { label: 'แตะเลือกหน้าที่ชอบด้านล่าง', disabled: true, run: () => {} }
+    else if (!c.hero) main = { label: heroPending ? 'กำลังสร้างหน้าตัวละคร…' : 'สร้างหน้าตัวละคร', disabled: !!heroPending || !c.description, run: () => call('POST', `/api/characters/${c.id}/hero`, { count, seed: s }) }
     else if (!hasSheet) main = { label: sheetPending ? 'กำลังสร้างชุดต้นแบบ…' : 'สร้างชุดต้นแบบ', disabled: !!sheetPending, run: () => call('POST', `/api/characters/${c.id}/sheet`, { seed: s }) }
     else main = { label: 'ล็อกตัวละคร', disabled: !!sheetPending, run: () => call('POST', `/api/characters/${c.id}/lock`) }
   }
