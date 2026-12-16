@@ -1,0 +1,114 @@
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from studio.jobs import JobQueue
+
+FAKE = str(Path(__file__).with_name("fake_engine.py"))
+
+
+def argv(job):
+    a = [sys.executable, FAKE, "--out", job["output"], "--sleep", str(job.get("sleep", 0.05))]
+    return a + (["--fail"] if job.get("fail") else [])
+
+
+def wait(q, cond, timeout=15):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return
+        time.sleep(0.05)
+    raise AssertionError("timeout: " + json.dumps(q.snapshot()["jobs"], default=str)[:500])
+
+
+def job(tmp_path, name, **kw):
+    return {"engine": "flux2", "prompt": "p", "seed": 1, "width": 64, "height": 64,
+            "output": str(tmp_path / f"{name}.png"), **kw}
+
+
+@pytest.fixture
+def q(tmp_path):
+    done = []
+    qq = JobQueue(tmp_path / "jobs.json", argv, on_done=done.append)
+    qq.done_list = done
+    qq.start()
+    yield qq
+    qq.stop()
+
+
+def status(q, jid):
+    return next(j for j in q.snapshot()["jobs"] if j["id"] == jid)
+
+
+def test_jobs_run_one_at_a_time(q, tmp_path):
+    a = q.submit(job(tmp_path, "a", sleep=0.2))
+    b = q.submit(job(tmp_path, "b", sleep=0.2))
+    wait(q, lambda: status(q, b["id"])["status"] == "done")
+    a_end = float((tmp_path / "a.png").read_text().split()[1])
+    b_start = float((tmp_path / "b.png").read_text().split()[0])
+    assert a_end <= b_start
+    assert [j["id"] for j in q.done_list] == [a["id"], b["id"]]
+
+
+def test_progress_sidecar_and_peak(q, tmp_path):
+    a = q.submit(job(tmp_path, "a", refs=[]))
+    wait(q, lambda: status(q, a["id"])["status"] == "done")
+    s = status(q, a["id"])
+    assert s["progress"] == [3, 3]
+    assert s["peak_gb"] >= 1.25
+    side = json.loads((tmp_path / "a.json").read_text())
+    assert side["seed"] == 1 and side["argv"][1] == FAKE and side["engine"] == "flux2"
+    assert side["seconds"] >= 0 and side["width"] == 64
+
+
+def test_cancel_running_kills_process(q, tmp_path):
+    a = q.submit(job(tmp_path, "a", sleep=5))
+    wait(q, lambda: status(q, a["id"])["status"] == "running" and status(q, a["id"]).get("pid"))
+    pid = status(q, a["id"])["pid"]
+    assert q.cancel(a["id"])
+    wait(q, lambda: status(q, a["id"])["status"] == "cancelled")
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+    b = q.submit(job(tmp_path, "b"))
+    wait(q, lambda: status(q, b["id"])["status"] == "done")
+
+
+def test_cancel_queued(q, tmp_path):
+    a = q.submit(job(tmp_path, "a", sleep=1))
+    b = q.submit(job(tmp_path, "b"))
+    assert q.cancel(b["id"])
+    assert status(q, b["id"])["status"] == "cancelled"
+    q.cancel(a["id"])
+
+
+def test_missing_ref_fails_with_thai_message(q, tmp_path):
+    a = q.submit(job(tmp_path, "a", refs=[str(tmp_path / "nope.png")]))
+    wait(q, lambda: status(q, a["id"])["status"] == "failed")
+    assert "ภาพอ้างอิงยังไม่พร้อม" in status(q, a["id"])["error"]
+
+
+def test_engine_failure_keeps_error_tail(q, tmp_path):
+    a = q.submit(job(tmp_path, "a", fail=True))
+    wait(q, lambda: status(q, a["id"])["status"] == "failed")
+    assert "boom" in status(q, a["id"])["error"]
+    assert q.done_list == []
+
+
+def test_restart_requeues_running_job(tmp_path):
+    p = tmp_path / "jobs.json"
+    p.write_text(json.dumps({"jobs": [{"id": "x", "status": "running", "engine": "flux2",
+                                       "output": str(tmp_path / "x.png")}], "durations": {}}))
+    q = JobQueue(p, argv)
+    assert status(q, "x")["status"] == "queued"
+
+
+def test_eta_uses_defaults_for_queued(tmp_path):
+    q = JobQueue(tmp_path / "jobs.json", argv)
+    q.submit(job(tmp_path, "a"))
+    q.submit({**job(tmp_path, "b"), "engine": "zimage"})
+    assert q.snapshot()["eta_s"] == 120 + 130
