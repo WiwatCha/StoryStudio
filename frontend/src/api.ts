@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 export type Job = {
   id: string; engine: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
-  label?: string; progress: [number, number]; error?: string; seconds?: number; peak_gb?: number
+  label?: string; progress: [number, number]; error?: string; finished?: number; seconds?: number; peak_gb?: number
   target?: { kind: string; character_id?: string; project_id?: string; shot_id?: string; view?: string }
 }
 export type Queue = { jobs: Job[]; current: Job | null; queued: number; eta_s: number }

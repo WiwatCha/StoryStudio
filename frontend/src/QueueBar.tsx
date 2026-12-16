@@ -10,14 +10,14 @@ export default function QueueBar({ live, onError }: { live: Live | null; onError
   const [done, total] = cur?.progress ?? [0, 0]
   const pct = total ? Math.round((100 * done) / total) : 0
   const ramPct = Math.round((100 * ram.used_gb) / ram.total_gb)
-  const lastFail = [...q.jobs].reverse().find(j => j.status === 'failed')
+  const lastFail = [...q.jobs].reverse().find(j => j.status === 'failed' && (j.finished ?? 0) > Date.now() / 1000 - 600)
   return (
     <footer className="queue">
       <div className="q-now">
         {cur ? <>
           <div className="q-label">⏳ {cur.label ?? ENGINE[cur.engine]} <small>{ENGINE[cur.engine]}</small></div>
           <div className="bar"><div style={{ width: `${pct}%` }} /></div>
-        </> : <div className="q-label muted">{lastFail ? `⚠️ งานล่าสุดไม่สำเร็จ: ${lastFail.error?.split('\n').pop()}` : '✓ ว่าง ไม่มีงานค้าง'}</div>}
+        </> : <div className="q-label muted" title={lastFail?.error}>{lastFail ? `⚠️ “${lastFail.label ?? lastFail.engine}” ไม่สำเร็จ ลองกดสุ่มใหม่อีกครั้ง` : '✓ ว่าง ไม่มีงานค้าง'}</div>}
       </div>
       {(cur || q.queued > 0) && <div className="q-meta">รอคิว {q.queued} งาน · เหลือประมาณ {mins(q.eta_s)}</div>}
       <div className="q-ram" title="หน่วยความจำที่ใช้ทั้งเครื่อง">
