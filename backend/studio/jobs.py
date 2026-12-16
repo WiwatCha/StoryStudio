@@ -94,10 +94,14 @@ class JobQueue:
         self.thread.start()
 
     def stop(self) -> None:
+        """Shut down; a job that was running goes back to the queue and reruns on next start."""
         with self.lock:
             self.running = False
             self.wake.notify_all()
             proc = self.proc
+            for j in self.jobs:
+                if j["status"] == "running":
+                    j["requeue"] = True
         if proc and proc.poll() is None:
             _kill_tree(proc)
         if self.thread:
@@ -154,7 +158,9 @@ class JobQueue:
             job.pop("pid", None)
             job.update(seconds=round(secs, 1), peak_gb=round(peak, 2), finished=time.time())
             ok = False
-            if job.pop("cancel", False):
+            if job.pop("requeue", False):
+                job.update(status="queued", progress=[0, 0])
+            elif job.pop("cancel", False):
                 job["status"] = "cancelled"
             elif proc.returncode == 0 and Path(job["output"]).exists():
                 ok = True

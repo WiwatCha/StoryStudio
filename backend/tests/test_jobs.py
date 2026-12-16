@@ -129,3 +129,14 @@ def test_done_status_only_after_on_done_finished(tmp_path):
         assert finished == [a["id"]]
     finally:
         q.stop()
+
+
+def test_stopping_server_requeues_running_job(tmp_path):
+    q = JobQueue(tmp_path / "jobs.json", argv)
+    q.start()
+    a = q.submit(job(tmp_path, "a", sleep=5))
+    wait(q, lambda: status(q, a["id"])["status"] == "running" and status(q, a["id"]).get("pid"))
+    q.stop()
+    assert status(q, a["id"])["status"] == "queued"
+    q2 = JobQueue(tmp_path / "jobs.json", argv)
+    assert status(q2, a["id"])["status"] == "queued"
