@@ -153,23 +153,26 @@ class JobQueue:
             self.proc = None
             job.pop("pid", None)
             job.update(seconds=round(secs, 1), peak_gb=round(peak, 2), finished=time.time())
+            ok = False
             if job.pop("cancel", False):
                 job["status"] = "cancelled"
             elif proc.returncode == 0 and Path(job["output"]).exists():
-                job["status"] = "done"
+                ok = True
                 self.durations.setdefault(job["engine"], []).append(secs)
                 _sidecar(job, argv)
             else:
                 job["status"] = "failed"
                 job["error"] = "\n".join(text.strip().splitlines()[-8:]) or f"exit {proc.returncode}"
             self._save()
-        if job["status"] == "done":
+        if ok:
+            # status flips to done only after the result is stored, so "idle" means results are visible
             try:
-                self.on_done(dict(job))
+                self.on_done({**job, "status": "done"})
             except Exception as e:  # a bad callback must not stop the queue
-                with self.lock:
-                    job["error"] = f"on_done: {e}"
-                    self._save()
+                job["error"] = f"on_done: {e}"
+            with self.lock:
+                job["status"] = "done"
+                self._save()
 
     def _read(self, proc: subprocess.Popen, job: dict) -> str:
         buf, out = b"", []

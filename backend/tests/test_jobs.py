@@ -112,3 +112,20 @@ def test_eta_uses_defaults_for_queued(tmp_path):
     q.submit(job(tmp_path, "a"))
     q.submit({**job(tmp_path, "b"), "engine": "zimage"})
     assert q.snapshot()["eta_s"] == 120 + 130
+
+
+def test_done_status_only_after_on_done_finished(tmp_path):
+    finished = []
+
+    def slow_on_done(job):
+        time.sleep(0.4)
+        finished.append(job["id"])
+
+    q = JobQueue(tmp_path / "jobs.json", argv, on_done=slow_on_done)
+    q.start()
+    try:
+        a = q.submit(job(tmp_path, "a"))
+        wait(q, lambda: status(q, a["id"])["status"] == "done")
+        assert finished == [a["id"]]
+    finally:
+        q.stop()
