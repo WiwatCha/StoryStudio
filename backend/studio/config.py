@@ -1,0 +1,29 @@
+"""config.json with first-run defaults pointing at the models in ~/Downloads."""
+import json
+from pathlib import Path
+
+D = Path.home() / "Downloads"
+APP = Path(__file__).resolve().parents[2]
+
+
+def defaults() -> dict:
+    mf = D / "ECHOES of LUMEN Asset (M1)" / "zimg-env" / "bin"
+    return {
+        "zimage_bin": str(mf / "mflux-generate-z-image-turbo"),
+        "flux2_bin": str(mf / "mflux-generate-flux2-edit"),
+        "ltx_bin": str(D / "MLX-VIDEO" / "ltx-2-mlx" / ".venv" / "bin" / "ltx-2-mlx"),
+        "zimage_model": str(D / "Z-Image Turbo"),
+        "flux2_model": str(D / "FLUX2-Klein-4B"),
+        "ltx_model": str(D / "MLX-VIDEO" / "ltx-2.3-mlx-q4"),
+        "data_dir": str(APP / "studio_data"),
+        "port": 8765,
+    }
+
+
+def load(path: Path) -> dict:
+    path = Path(path)
+    cfg = defaults()
+    if path.exists():
+        cfg.update(json.loads(path.read_text()))
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
+    return cfg

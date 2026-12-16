@@ -1,0 +1,24 @@
+from studio.config import load
+
+
+def test_first_load_writes_defaults(tmp_path):
+    p = tmp_path / "config.json"
+    cfg = load(p)
+    assert p.exists()
+    assert cfg["port"] == 8765
+    assert cfg["flux2_bin"].endswith("zimg-env/bin/mflux-generate-flux2-edit")
+    assert cfg["ltx_bin"].endswith("ltx-2-mlx/.venv/bin/ltx-2-mlx")
+
+
+def test_second_load_keeps_user_edits(tmp_path):
+    p = tmp_path / "config.json"
+    load(p)
+    p.write_text(p.read_text().replace("8765", "9000"))
+    assert load(p)["port"] == 9000
+
+
+def test_missing_keys_filled_from_defaults(tmp_path):
+    p = tmp_path / "config.json"
+    p.write_text('{"port": 9001}')
+    cfg = load(p)
+    assert cfg["port"] == 9001 and "zimage_model" in cfg
