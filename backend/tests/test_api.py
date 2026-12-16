@@ -137,3 +137,13 @@ def test_meta_and_cancel(client):
     m = client.get("/api/meta").json()
     assert m["sizes"]["back"] == "ด้านหลัง" and "night_city" in m["lighting"]
     assert client.delete("/api/jobs/nope").status_code == 404
+
+
+def test_sheet_prompts_carry_description(client):
+    cid = client.post("/api/characters", json={"name": "a", "style": "real", "description": "ใส่คาร์ดิแกนสีครีม"}).json()["id"]
+    client.post(f"/api/characters/{cid}/hero", json={"count": 1}); idle(client)
+    hero = client.get(f"/api/characters/{cid}").json()["hero_candidates"][0]
+    client.put(f"/api/characters/{cid}/hero", json={"path": hero})
+    jobs = client.post(f"/api/characters/{cid}/sheet", json={}).json()["jobs"]
+    assert all(j["prompt"].startswith("ใส่คาร์ดิแกนสีครีม") for j in jobs)
+    idle(client)

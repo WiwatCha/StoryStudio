@@ -57,3 +57,12 @@ def test_hero_prompt_is_front_portrait():
 
 def test_all_sizes_have_thai_labels():
     assert {k: v[0] for k, v in SIZES.items()} == {"close": "ใกล้", "medium": "กลาง", "wide": "ไกล", "back": "ด้านหลัง"}
+
+
+def test_view_prompt_starts_with_identity_when_given():
+    p = view_prompt("full", "real", "หญิงสาวใส่คาร์ดิแกนสีครีม")
+    assert p.startswith("หญิงสาวใส่คาร์ดิแกนสีครีม") and "full body" in p
+
+
+def test_view_prompt_without_identity_unchanged():
+    assert view_prompt("side", "anime", "").startswith("The same person")

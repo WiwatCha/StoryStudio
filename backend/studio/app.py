@@ -100,7 +100,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None) -
         if view == "back":
             full = c["views"].get("full")
             refs = refs[:2] + [str(folder / f"full_s{c['_full_seed']}.png") if "_full_seed" in c else store.abs(full)]
-        return {"engine": "flux2", "prompt": prompts.view_prompt(view, c["style"]), "seed": seed,
+        return {"engine": "flux2", "prompt": prompts.view_prompt(view, c["style"], c["description"]), "seed": seed,
                 "width": VIEW_SIZE[0], "height": VIEW_SIZE[1], "refs": refs, "output": out,
                 "label": f"{c['name']} · {VIEW_LABELS[view]}",
                 "target": {"kind": "view", "character_id": c["id"], "view": view}}

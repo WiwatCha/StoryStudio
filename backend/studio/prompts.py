@@ -41,8 +41,9 @@ def hero_prompt(desc: str, style: str) -> str:
             f"plain light grey studio background, soft even key light. {STYLE[style]}.")
 
 
-def view_prompt(view: str, style: str) -> str:
-    return (f"The same person from the reference images, identical face, hair and outfit. {VIEWS[view]}, "
+def view_prompt(view: str, style: str, identity: str = "") -> str:
+    head = f"{identity.strip().rstrip('.')}. " if identity.strip() else ""
+    return (f"{head}The same person from the reference images, identical face, hair and outfit. {VIEWS[view]}, "
             f"plain light grey studio background, soft even light. {STYLE[style]}. No text.")
 
 
