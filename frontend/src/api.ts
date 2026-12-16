@@ -1,0 +1,56 @@
+import { useEffect, useState } from 'react'
+
+export type Job = {
+  id: string; engine: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+  label?: string; progress: [number, number]; error?: string; seconds?: number; peak_gb?: number
+  target?: { kind: string; character_id?: string; project_id?: string; shot_id?: string; view?: string }
+}
+export type Queue = { jobs: Job[]; current: Job | null; queued: number; eta_s: number }
+export type Live = { queue: Queue; ram: { used_gb: number; total_gb: number }; rev: number }
+export type Character = {
+  id: string; name: string; style: string; description: string; hero: string | null
+  hero_candidates: string[]; views: Record<string, string>; refs: string[]; locked: boolean
+}
+export type Shot = {
+  id?: string; character_id: string; size: string; description: string; lighting: string; extra: string
+  candidates: string[]; chosen: string | null; warning: boolean
+}
+export type Project = { id: string; name: string; style: string; shots: Shot[] }
+export type Meta = {
+  sizes: Record<string, string>; lighting: Record<string, string>
+  styles: Record<string, string>; views: Record<string, string>
+}
+
+export const img = (rel: string) => `/files/${rel}`
+
+export async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const r = await fetch(url, {
+    method,
+    headers: body instanceof FormData || body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body),
+  })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `ผิดพลาด (${r.status})`)
+  return data as T
+}
+
+export function useLive(): Live | null {
+  const [live, setLive] = useState<Live | null>(null)
+  useEffect(() => {
+    let ws: WebSocket, stop = false, timer: number
+    const open = () => {
+      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`)
+      ws.onmessage = e => setLive(JSON.parse(e.data))
+      ws.onclose = () => { if (!stop) timer = window.setTimeout(open, 1500) }
+    }
+    open()
+    return () => { stop = true; clearTimeout(timer); ws?.close() }
+  }, [])
+  return live
+}
+
+export function pendingFor(q: Queue | undefined, pred: (j: Job) => boolean): number {
+  return q ? q.jobs.filter(j => (j.status === 'queued' || j.status === 'running') && pred(j)).length : 0
+}
+
+export const BACKLIGHT = /ย้อนแสง|backlit|backlight|back light|sun behind|silhouette/i

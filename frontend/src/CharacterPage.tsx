@@ -1,0 +1,157 @@
+import { useEffect, useState } from 'react'
+import { api, img, pendingFor, type Character, type Live, type Meta } from './api'
+
+const VIEW_ORDER = ['threeq', 'side', 'full', 'back']
+
+export default function CharacterPage({ live, meta, onError }: { live: Live | null; meta: Meta; onError: (e: unknown) => void }) {
+  const [list, setList] = useState<Character[]>([])
+  const [sel, setSel] = useState<string | 'new' | null>(null)
+  const rev = live?.rev
+
+  useEffect(() => {
+    api<Character[]>('GET', '/api/characters').then(l => {
+      setList(l)
+      setSel(s => s ?? (l.length ? l[l.length - 1].id : 'new'))
+    }).catch(onError)
+  }, [rev, onError])
+
+  const current = list.find(c => c.id === sel)
+  return (
+    <div className="split">
+      <aside className="side">
+        {list.map(c => (
+          <button key={c.id} className={'item' + (c.id === sel ? ' on' : '')} onClick={() => setSel(c.id)}>
+            {c.hero ? <img src={img(c.hero)} alt="" /> : <span className="ph">👤</span>}
+            <span>{c.name}{c.locked && ' 🔒'}</span>
+          </button>
+        ))}
+        <button className={'item add' + (sel === 'new' ? ' on' : '')} onClick={() => setSel('new')}>＋ ตัวละครใหม่</button>
+      </aside>
+      <section className="main">
+        {sel === 'new' && <NewCharacter meta={meta} onError={onError} onCreated={c => { setList(l => [...l, c]); setSel(c.id) }} />}
+        {current && <CharacterDetail c={current} live={live} meta={meta} onError={onError} />}
+      </section>
+    </div>
+  )
+}
+
+function NewCharacter({ meta, onCreated, onError }: { meta: Meta; onCreated: (c: Character) => void; onError: (e: unknown) => void }) {
+  const [name, setName] = useState('')
+  const [style, setStyle] = useState('real')
+  const [desc, setDesc] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [busy, setBusy] = useState(false)
+  const ok = name.trim() && (desc.trim() || files.length)
+
+  const create = async () => {
+    setBusy(true)
+    try {
+      let c = await api<Character>('POST', '/api/characters', { name, style, description: desc })
+      if (files.length) {
+        const fd = new FormData()
+        files.forEach(f => fd.append('files', f))
+        c = await api<Character>('POST', `/api/characters/${c.id}/refs`, fd)
+      } else {
+        await api('POST', `/api/characters/${c.id}/hero`, { count: 4 })
+      }
+      onCreated(c)
+    } catch (e) { onError(e) } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="card form">
+      <h2>สร้างตัวละครใหม่</h2>
+      <label>ชื่อ<input value={name} onChange={e => setName(e.target.value)} placeholder="เช่น นารา" /></label>
+      <div className="label">สไตล์</div>
+      <div className="seg">
+        {Object.entries(meta.styles).map(([k, v]) => (
+          <button key={k} className={style === k ? 'on' : ''} onClick={() => setStyle(k)}>{v}</button>
+        ))}
+      </div>
+      <label>บรรยายหน้าตาและการแต่งตัว
+        <textarea rows={4} value={desc} onChange={e => setDesc(e.target.value)}
+          placeholder="เช่น หญิงสาวอายุ 20 ต้นๆ หน้ากลม มีกระบนจมูก ผมน้ำตาลเข้มมัดจุกสองข้าง ใส่คาร์ดิแกนสีครีมทับเสื้อยืดขาว" />
+      </label>
+      <label className="drop"
+        onDragOver={e => e.preventDefault()}
+        onDrop={e => { e.preventDefault(); setFiles(Array.from(e.dataTransfer.files).slice(0, 3)) }}>
+        {files.length ? `รูปอ้างอิง ${files.length} รูป: ${files.map(f => f.name).join(', ')}` : 'หรือ ลากรูปตัวละครมาวางที่นี่ (1-3 รูป)'}
+        <input type="file" accept="image/*" multiple hidden onChange={e => setFiles(Array.from(e.target.files ?? []).slice(0, 3))} />
+      </label>
+      <button className="primary" disabled={!ok || busy} onClick={create}>
+        {files.length ? 'สร้างตัวละครจากรูป' : 'สร้างหน้าตัวละคร'}
+      </button>
+    </div>
+  )
+}
+
+function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live | null; meta: Meta; onError: (e: unknown) => void }) {
+  const [count, setCount] = useState(4)
+  const [seed, setSeed] = useState('')
+  const [zoom, setZoom] = useState<string | null>(null)
+  const pending = (kind: string, view?: string) => pendingFor(live?.queue, j =>
+    j.target?.character_id === c.id && j.target?.kind === kind && (!view || j.target?.view === view))
+  const heroPending = pending('hero'), sheetPending = pending('view')
+  const hasSheet = VIEW_ORDER.every(v => c.views[v])
+  const call = (m: string, u: string, b?: unknown) => api(m, u, b).catch(onError)
+  const s = seed ? Number(seed) : undefined
+
+  let main: { label: string; run: () => void; disabled?: boolean } | null = null
+  if (!c.locked) {
+    if (!c.hero) main = { label: heroPending ? 'กำลังสร้างหน้าตัวละคร…' : 'สร้างหน้าตัวละคร', disabled: !!heroPending || !c.description, run: () => call('POST', `/api/characters/${c.id}/hero`, { count, seed: s }) }
+    else if (!hasSheet) main = { label: sheetPending ? 'กำลังสร้างชุดต้นแบบ…' : 'สร้างชุดต้นแบบ', disabled: !!sheetPending, run: () => call('POST', `/api/characters/${c.id}/sheet`, { seed: s }) }
+    else main = { label: 'ล็อกตัวละคร', disabled: !!sheetPending, run: () => call('POST', `/api/characters/${c.id}/lock`) }
+  }
+
+  return (
+    <div>
+      <div className="head">
+        <h2>{c.name} <small>{meta.styles[c.style]}</small> {c.locked && <span className="badge ok">🔒 ล็อกแล้ว พร้อมใช้ในสตอรีบอร์ด</span>}</h2>
+        {main && <button className="primary" disabled={main.disabled} onClick={main.run}>{main.label}</button>}
+      </div>
+      {c.description && <p className="muted">{c.description}</p>}
+
+      <h3>1. หน้าตัวละคร {!c.locked && c.hero_candidates.length > 1 && <small>แตะเพื่อเลือกภาพที่ชอบ</small>}</h3>
+      <div className="grid">
+        {c.hero_candidates.map(p => (
+          <Thumb key={p} src={p} on={p === c.hero} onZoom={setZoom}
+            onPick={c.locked ? undefined : () => call('PUT', `/api/characters/${c.id}/hero`, { path: p })} />
+        ))}
+        {Array.from({ length: heroPending }).map((_, i) => <div key={i} className="thumb wait">กำลังสร้าง…</div>)}
+        {!c.locked && c.description && c.hero_candidates.length > 0 && !heroPending &&
+          <button className="ghost" onClick={() => call('POST', `/api/characters/${c.id}/hero`, { count, seed: s })}>สุ่มหน้าเพิ่ม</button>}
+      </div>
+
+      {c.hero && <>
+        <h3>2. ชุดต้นแบบ</h3>
+        <div className="grid sheet">
+          {VIEW_ORDER.map(v => (
+            <div key={v} className="view">
+              {c.views[v] ? <Thumb src={c.views[v]} onZoom={setZoom} /> : <div className="thumb wait">{pending('view', v) ? 'กำลังสร้าง…' : 'ยังไม่มี'}</div>}
+              <div className="row"><span>{meta.views[v]}</span>
+                {!c.locked && c.views[v] && !pending('view', v) &&
+                  <button className="link" onClick={() => call('POST', `/api/characters/${c.id}/views/${v}/reroll`, {})}>สุ่มใหม่</button>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </>}
+
+      {!c.locked && <details className="adv"><summary>ปรับละเอียด</summary>
+        <label>จำนวนหน้าตัวละครที่สุ่ม<input type="number" min={1} max={8} value={count} onChange={e => setCount(Number(e.target.value))} /></label>
+        <label>เลขสุ่ม (seed) — เว้นว่างไว้ได้<input value={seed} onChange={e => setSeed(e.target.value.replace(/\D/g, ''))} /></label>
+      </details>}
+      {zoom && <div className="zoom" onClick={() => setZoom(null)}><img src={img(zoom)} alt="" /></div>}
+    </div>
+  )
+}
+
+export function Thumb({ src, on, onPick, onZoom }: { src: string; on?: boolean; onPick?: () => void; onZoom: (s: string) => void }) {
+  return (
+    <div className={'thumb' + (on ? ' on' : '') + (onPick ? ' pick' : '')} onClick={onPick}>
+      <img src={img(src)} alt="" />
+      {on && <span className="check">✓</span>}
+      <button className="mag" onClick={e => { e.stopPropagation(); onZoom(src) }}>🔍</button>
+    </div>
+  )
+}
