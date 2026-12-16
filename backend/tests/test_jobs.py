@@ -140,3 +140,67 @@ def test_stopping_server_requeues_running_job(tmp_path):
     assert status(q, a["id"])["status"] == "queued"
     q2 = JobQueue(tmp_path / "jobs.json", argv)
     assert status(q2, a["id"])["status"] == "queued"
+
+
+def test_missing_engine_binary_fails_job_and_queue_keeps_going(tmp_path):
+    def bad_then_good(j):
+        return ["/nonexistent/mflux"] if j.get("bad") else argv(j)
+
+    q = JobQueue(tmp_path / "jobs.json", bad_then_good)
+    q.start()
+    try:
+        a = q.submit(job(tmp_path, "a", bad=True))
+        b = q.submit(job(tmp_path, "b"))
+        wait(q, lambda: status(q, b["id"])["status"] == "done")
+        assert status(q, a["id"])["status"] == "failed"
+        assert "เปิดโปรแกรมสร้างภาพไม่ได้" in status(q, a["id"])["error"]
+    finally:
+        q.stop()
+
+
+def test_cancel_before_process_starts_never_runs_model(tmp_path):
+    def slow_argv(j):
+        time.sleep(0.6)  # the gap between "running" and the process existing
+        return argv(j)
+
+    q = JobQueue(tmp_path / "jobs.json", slow_argv)
+    q.start()
+    try:
+        a = q.submit(job(tmp_path, "a", sleep=5))
+        wait(q, lambda: status(q, a["id"])["status"] == "running")
+        q.cancel(a["id"])
+        wait(q, lambda: status(q, a["id"])["status"] == "cancelled", timeout=4)
+    finally:
+        q.stop()
+
+
+def test_load_kills_orphan_model_process_from_previous_run(tmp_path):
+    import subprocess
+    out = str(tmp_path / "o.png")
+    proc = subprocess.Popen([sys.executable, FAKE, "--out", out, "--sleep", "5"], start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    (tmp_path / "jobs.json").write_text(json.dumps({"jobs": [
+        {"id": "x", "status": "running", "engine": "flux2", "output": out, "pid": proc.pid}], "durations": {}}))
+    JobQueue(tmp_path / "jobs.json", argv)
+    proc.wait(timeout=5)
+    assert proc.returncode is not None
+
+
+def test_load_leaves_unrelated_process_with_reused_pid(tmp_path):
+    import subprocess
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"])
+    (tmp_path / "jobs.json").write_text(json.dumps({"jobs": [
+        {"id": "x", "status": "running", "engine": "flux2", "output": str(tmp_path / "o.png"), "pid": proc.pid}],
+        "durations": {}}))
+    JobQueue(tmp_path / "jobs.json", argv)
+    assert proc.poll() is None
+    proc.kill()
+
+
+def test_kill_tree_on_exited_unreaped_process_is_safe():
+    import subprocess
+    from studio.jobs import _kill_tree
+    p = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    time.sleep(0.5)  # exited but not yet reaped (zombie group leader)
+    _kill_tree(p)
+    _kill_tree(p)

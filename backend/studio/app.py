@@ -3,6 +3,8 @@
 Run: uvicorn --factory studio.app:create_default --port 8790
 """
 import asyncio
+import fcntl
+import threading
 import random
 import uuid
 from contextlib import asynccontextmanager
@@ -35,26 +37,38 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         t = job.get("target") or {}
         rel = store.rel(job["output"])
         if t.get("kind") == "hero":
-            store.update("characters", t["character_id"], lambda c: c["hero_candidates"].append(rel))
+            store.update("characters", t["character_id"],
+                         lambda c: rel in c["hero_candidates"] or c["hero_candidates"].append(rel))
         elif t.get("kind") == "view":
             def setv(c):
+                if c["locked"] or c["hero"] != t.get("hero"):
+                    return  # made for an older hero, or the character was locked meanwhile
                 c["views"][t["view"]] = rel
                 c["view_seeds"][t["view"]] = job["seed"]
             store.update("characters", t["character_id"], setv)
         elif t.get("kind") == "shot":
             def adds(p):
                 for s in p["shots"]:
-                    if s["id"] == t["shot_id"]:
+                    if s["id"] == t["shot_id"] and rel not in s["candidates"]:
                         s["candidates"].append(rel)
             store.update("projects", t["project_id"], adds)
 
     queue = JobQueue(store.root / "jobs.json", argv_for or (lambda j: engines.build(j, full_cfg)), on_done)
 
+    submit_lock = threading.RLock()  # busy-check + submit happen together (double clicks, parallel requests)
+
     @asynccontextmanager
     async def lifespan(app):
+        lockf = open(store.root / ".lock", "w")
+        try:
+            fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lockf.close()
+            raise RuntimeError("Story Studio เปิดอยู่แล้วในอีกหน้าต่างหนึ่ง")
         queue.start()
         yield
         queue.stop()
+        lockf.close()
 
     app = FastAPI(title="Story Studio", lifespan=lifespan)
     app.state.queue, app.state.store = queue, store
@@ -79,7 +93,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         return p
 
     def free_output(folder: Path, stem: str, seed: int) -> tuple[int, str]:
-        while (folder / f"{stem}_s{seed}.png").exists():
+        taken = {j["output"] for j in queue.snapshot()["jobs"] if j["status"] in ("queued", "running")}
+        while (folder / f"{stem}_s{seed}.png").exists() or str(folder / f"{stem}_s{seed}.png") in taken:
             seed += 1
         return seed, str(folder / f"{stem}_s{seed}.png")
 
@@ -104,7 +119,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         return {"engine": "flux2", "prompt": prompts.view_prompt(view, c["style"], c["description"]), "seed": seed,
                 "width": VIEW_SIZE[0], "height": VIEW_SIZE[1], "refs": refs, "output": out,
                 "label": f"{c['name']} · {VIEW_LABELS[view]}",
-                "target": {"kind": "view", "character_id": c["id"], "view": view}}
+                "target": {"kind": "view", "character_id": c["id"], "view": view, "hero": c["hero"]}}
 
     def shot_job(p: dict, s: dict, seed: int) -> dict:
         c = character(s["character_id"])
@@ -177,20 +192,21 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
 
     @app.post("/api/characters/{cid}/hero")
     def make_hero(cid: str, body: dict = Body(default={})):
-        c = editable(cid)
-        if not c["description"]:
-            raise HTTPException(400, "พิมพ์คำบรรยายตัวละครก่อน")
-        count = max(1, min(int(body.get("count", 4)), 8))
-        base = int(body.get("seed") or random.randint(1, 99_999))
-        folder = store.root / "characters" / cid / "hero"
-        jobs = []
-        for i in range(count):
-            seed, out = free_output(folder, "hero", base + i)
-            jobs.append(submit({"engine": "zimage", "prompt": prompts.hero_prompt(c["description"], c["style"]),
-                                "seed": seed, "width": HERO_SIZE[0], "height": HERO_SIZE[1], "output": out,
-                                "label": f"{c['name']} · หน้าตัวละคร {i + 1}",
-                                "target": {"kind": "hero", "character_id": cid}}))
-        return {"jobs": jobs}
+        with submit_lock:
+            c = editable(cid)
+            if not c["description"]:
+                raise HTTPException(400, "พิมพ์คำบรรยายตัวละครก่อน")
+            count = max(1, min(int(body.get("count", 4)), 8))
+            base = int(body.get("seed") or random.randint(1, 99_999))
+            folder = store.root / "characters" / cid / "hero"
+            jobs = []
+            for i in range(count):
+                seed, out = free_output(folder, "hero", base + i)
+                jobs.append(submit({"engine": "zimage", "prompt": prompts.hero_prompt(c["description"], c["style"]),
+                                    "seed": seed, "width": HERO_SIZE[0], "height": HERO_SIZE[1], "output": out,
+                                    "label": f"{c['name']} · หน้าตัวละคร {i + 1}",
+                                    "target": {"kind": "hero", "character_id": cid}}))
+            return {"jobs": jobs}
 
     @app.put("/api/characters/{cid}/hero")
     def pick_hero(cid: str, body: dict = Body(...)):
@@ -201,32 +217,37 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
 
     @app.post("/api/characters/{cid}/sheet")
     def make_sheet(cid: str, body: dict = Body(default={})):
-        c = editable(cid)
-        if not c["hero"]:
-            raise HTTPException(400, "เลือกหน้าตัวละครก่อน")
-        seed = int(body.get("seed") or SHEET_SEED)
-        jobs = []
-        for view in prompts.VIEW_ORDER:
-            j = view_job(c, view, seed)
-            if view == "full":
-                c["_full_seed"] = j["seed"]  # back view references the full body being made now
-            jobs.append(submit(j))
-        return {"jobs": jobs}
+        with submit_lock:
+            c = editable(cid)
+            if not c["hero"]:
+                raise HTTPException(400, "เลือกหน้าตัวละครก่อน")
+            seed = int(body.get("seed") or SHEET_SEED)
+            jobs = []
+            for view in prompts.VIEW_ORDER:
+                j = view_job(c, view, seed)
+                if view == "full":
+                    c["_full_seed"] = j["seed"]  # back view references the full body being made now
+                jobs.append(submit(j))
+            return {"jobs": jobs}
 
     @app.post("/api/characters/{cid}/views/{view}/reroll")
     def reroll_view(cid: str, view: str, body: dict = Body(default={})):
-        c = editable(cid)
-        if view not in prompts.VIEWS:
-            raise HTTPException(400, "ไม่รู้จักมุมนี้")
-        if view == "back" and "full" not in c["views"]:
-            raise HTTPException(400, "ต้องมีภาพเต็มตัวก่อน")
-        if not c["hero"]:
-            raise HTTPException(400, "เลือกหน้าตัวละครก่อน")
-        return {"jobs": [submit(view_job(c, view, int(body.get("seed") or random.randint(1, 99_999))))]}
+        with submit_lock:
+            c = editable(cid)
+            if view not in prompts.VIEWS:
+                raise HTTPException(400, "ไม่รู้จักมุมนี้")
+            if view == "back" and "full" not in c["views"]:
+                raise HTTPException(400, "ต้องมีภาพเต็มตัวก่อน")
+            if not c["hero"]:
+                raise HTTPException(400, "เลือกหน้าตัวละครก่อน")
+            return {"jobs": [submit(view_job(c, view, int(body.get("seed") or random.randint(1, 99_999))))]}
 
     @app.post("/api/characters/{cid}/lock")
     def lock(cid: str):
         c = editable(cid)
+        if any((j.get("target") or {}).get("character_id") == cid for j in queue.snapshot()["jobs"]
+               if j["status"] in ("queued", "running")):
+            raise HTTPException(409, "รอให้ภาพของตัวละครนี้สร้างเสร็จก่อนล็อก")
         missing = [v for v in prompts.VIEW_ORDER if v not in c["views"]]
         if not c["hero"] or missing:
             raise HTTPException(400, "ต้องมีหน้าตัวละครและชุดต้นแบบครบ 4 มุมก่อนล็อก")
@@ -250,20 +271,24 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
 
     @app.put("/api/projects/{pid}/shots")
     def put_shots(pid: str, shots: list[dict] = Body(...)):
-        p = project(pid)
-        old = {s["id"]: s for s in p["shots"]}
-        new = []
+        project(pid)
         for s in shots:
             if s.get("size") not in prompts.SIZES or s.get("lighting") not in prompts.LIGHTING:
                 raise HTTPException(400, "ขนาดช็อตหรือแสงไม่ถูกต้อง")
-            prev = old.get(s.get("id") or "", {})
-            desc = (s.get("description") or "").strip()
-            new.append({"id": prev.get("id") or uuid.uuid4().hex[:6], "character_id": s["character_id"],
-                        "size": s["size"], "description": desc, "lighting": s["lighting"],
-                        "extra": (s.get("extra") or "").strip(),
-                        "candidates": prev.get("candidates", []), "chosen": prev.get("chosen"),
-                        "warning": prompts.backlight_warning(desc + " " + (s.get("extra") or ""))})
-        return store.update("projects", pid, lambda pr: pr.update(shots=new))
+
+        def merge(pr):  # runs under the store lock, so images finished meanwhile are kept
+            old = {x["id"]: x for x in pr["shots"]}
+            new = []
+            for s in shots:
+                prev = old.get(s.get("id") or "", {})
+                desc = (s.get("description") or "").strip()
+                new.append({"id": prev.get("id") or uuid.uuid4().hex[:6], "character_id": s["character_id"],
+                            "size": s["size"], "description": desc, "lighting": s["lighting"],
+                            "extra": (s.get("extra") or "").strip(),
+                            "candidates": prev.get("candidates", []), "chosen": prev.get("chosen"),
+                            "warning": prompts.backlight_warning(desc + " " + (s.get("extra") or ""))})
+            pr["shots"] = new
+        return store.update("projects", pid, merge)
 
     def busy_shots() -> set[str]:
         return {j["target"]["shot_id"] for j in queue.snapshot()["jobs"]
@@ -271,30 +296,37 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
 
     @app.post("/api/projects/{pid}/generate")
     def generate(pid: str, body: dict = Body(default={})):
-        p = project(pid)
-        count = max(1, min(int(body.get("count", 4)), 8))
-        busy = busy_shots()
-        todo = [s for s in p["shots"] if not s["candidates"] and s["id"] not in busy]
-        planned = [(s, shot_job(p, s, SHOT_SEED)) for s in todo]  # raises before queuing anything
-        jobs = []
-        for s, first in planned:
-            for i in range(count):
-                jobs.append(submit(shot_job(p, s, SHOT_SEED + i) if i else first))
-        return {"jobs": jobs}
+        with submit_lock:
+            p = project(pid)
+            count = max(1, min(int(body.get("count", 4)), 8))
+            busy = busy_shots()
+            todo = [s for s in p["shots"] if not s["candidates"] and s["id"] not in busy]
+            planned = [(s, shot_job(p, s, SHOT_SEED)) for s in todo]  # raises before queuing anything
+            jobs = []
+            for s, first in planned:
+                for i in range(count):
+                    jobs.append(submit(shot_job(p, s, SHOT_SEED + i) if i else first))
+            return {"jobs": jobs}
 
     @app.post("/api/projects/{pid}/shots/{sid}/reroll")
     def reroll_shot(pid: str, sid: str, body: dict = Body(default={})):
-        p = project(pid)
-        s = next((x for x in p["shots"] if x["id"] == sid), None)
-        if not s:
-            raise HTTPException(404, "ไม่พบช็อต")
-        if "extra" in body:
-            s["extra"] = (body["extra"] or "").strip()
-            s["warning"] = prompts.backlight_warning(s["description"] + " " + s["extra"])
-            store.update("projects", pid, lambda pr: pr.update(shots=p["shots"]))
-        count = max(1, min(int(body.get("count", 2)), 8))
-        base = random.randint(1, 99_999)
-        return {"jobs": [submit(shot_job(p, s, base + i)) for i in range(count)]}
+        with submit_lock:
+            p = project(pid)
+            s = next((x for x in p["shots"] if x["id"] == sid), None)
+            if not s:
+                raise HTTPException(404, "ไม่พบช็อต")
+            if "extra" in body:
+                s["extra"] = (body["extra"] or "").strip()
+                s["warning"] = prompts.backlight_warning(s["description"] + " " + s["extra"])
+
+                def set_extra(pr):
+                    for x in pr["shots"]:
+                        if x["id"] == sid:
+                            x.update(extra=s["extra"], warning=s["warning"])
+                store.update("projects", pid, set_extra)
+            count = max(1, min(int(body.get("count", 2)), 8))
+            base = random.randint(1, 99_999)
+            return {"jobs": [submit(shot_job(p, s, base + i)) for i in range(count)]}
 
     @app.put("/api/projects/{pid}/shots/{sid}/pick")
     def pick_shot(pid: str, sid: str, body: dict = Body(...)):

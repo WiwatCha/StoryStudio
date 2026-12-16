@@ -58,14 +58,20 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
   const [count, setCount] = useState(4)
   const [zoom, setZoom] = useState<string | null>(null)
   const dirty = useRef(false)
+  const [sending, setSending] = useState(false)
 
   // take server updates (new candidates, picks) unless the user has unsaved typing
-  useEffect(() => { if (!dirty.current) setShots(p.shots) }, [p])
+  const withServerResults = (local: Shot[], server: Shot[]) =>
+    local.map(x => { const sv = server.find(y => y.id && y.id === x.id); return sv ? { ...x, candidates: sv.candidates, chosen: sv.chosen, warning: sv.warning } : x })
+  useEffect(() => { setShots(cur => dirty.current ? withServerResults(cur, p.shots) : p.shots) }, [p])
 
   const save = async (list = shots) => {
     const saved = await api<Project>('PUT', `/api/projects/${p.id}/shots`, list)
     dirty.current = false
-    setShots(saved.shots)
+    // keep anything typed while the request was in flight; take ids and results from the server
+    setShots(cur => cur.length === saved.shots.length
+      ? cur.map((x, i) => ({ ...x, id: saved.shots[i].id, candidates: saved.shots[i].candidates, chosen: saved.shots[i].chosen, warning: saved.shots[i].warning }))
+      : saved.shots)
     return saved
   }
   const edit = (i: number, patch: Partial<Shot>) => {
@@ -78,7 +84,9 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
   const todo = shots.filter(s => !s.candidates.length).length
 
   const generateAll = async () => {
+    setSending(true)
     try { await save(); await api('POST', `/api/projects/${p.id}/generate`, { count }) } catch (e) { onError(e) }
+    finally { setTimeout(() => setSending(false), 1500) }  // until the live queue shows the new jobs
   }
   const reroll = async (s: Shot, extra?: string) => {
     try {
@@ -93,7 +101,7 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
     <div>
       <div className="head">
         <h2>{p.name} <small>{meta.styles[p.style]}</small></h2>
-        <button className="primary" disabled={!ready || !todo} onClick={generateAll}>
+        <button className="primary" disabled={!ready || !todo || sending || !!anyPending} onClick={generateAll}>
           {anyPending ? `กำลังสร้าง… (${anyPending} ภาพ)` : !shots.length ? 'เพิ่มช็อตก่อน' : todo ? `สร้างทุกช็อต (${todo} ช็อต)` : 'ทุกช็อตมีภาพแล้ว'}
         </button>
       </div>

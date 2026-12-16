@@ -36,8 +36,8 @@ class JobQueue:
             self.durations = data.get("durations", {})
             for j in self.jobs:
                 if j["status"] == "running":
+                    _kill_orphan(j.pop("pid", None), j.get("output", ""))
                     j["status"] = "queued"
-                    j.pop("pid", None)
                     j["progress"] = [0, 0]
 
     # --- persistence -----------------------------------------------------
@@ -121,11 +121,20 @@ class JobQueue:
                 job = next(j for j in self.jobs if j["status"] == "queued")
                 job.update(status="running", started=time.time())
                 self._save()
-            self._run(job)
+            try:
+                self._run(job)
+            except Exception as e:  # never let one bad job stop the queue
+                with self.lock:
+                    self.proc = None
+                    job.pop("pid", None)
+                self._fail(job, f"เกิดข้อผิดพลาด: {e}")
 
     def _fail(self, job: dict, msg: str) -> None:
         with self.lock:
-            job.update(status="failed", error=msg, finished=time.time())
+            if job.pop("cancel", False):
+                job.update(status="cancelled", finished=time.time())
+            else:
+                job.update(status="failed", error=msg, finished=time.time())
             self._save()
 
     def _run(self, job: dict) -> None:
@@ -139,12 +148,19 @@ class JobQueue:
             return self._fail(job, str(e))
         Path(job["output"]).parent.mkdir(parents=True, exist_ok=True)
         t0 = time.time()
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                start_new_session=True)
+        try:
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+        except OSError as e:
+            return self._fail(job, f"เปิดโปรแกรมสร้างภาพไม่ได้ ตรวจที่อยู่โปรแกรมใน config.json ({e})")
         with self.lock:
             self.proc = proc
             job["pid"] = proc.pid
             self._save()
+            # Important 2: cancel/stop that arrived before the process existed
+            stop_now = job.get("cancel") or job.get("requeue") or not self.running
+        if stop_now:
+            _kill_tree(proc)
         peak_rss = [0.0]
         stop_poll = threading.Event()
         threading.Thread(target=_poll_rss, args=(proc.pid, peak_rss, stop_poll), daemon=True).start()
@@ -223,11 +239,29 @@ def _poll_rss(pid: int, peak: list, stop: threading.Event) -> None:
         stop.wait(0.5)
 
 
+def _kill_orphan(pid: int | None, output: str) -> None:
+    """Kill a model process left by a previous server run. The pid is trusted only if its command line
+    contains this job's output path, so a reused pid of an unrelated program is never touched."""
+    if not pid or not output:
+        return
+    try:
+        if output not in " ".join(psutil.Process(pid).cmdline()):
+            return
+        os.killpg(pid, signal.SIGKILL)
+    except (psutil.Error, ProcessLookupError, PermissionError):
+        pass
+
+
 def _kill_tree(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:  # already exited; killpg on a zombie group raises EPERM on macOS
+        return
     try:
         os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    except (ProcessLookupError, PermissionError):
         pass

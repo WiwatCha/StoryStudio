@@ -158,3 +158,108 @@ def test_ui_page_is_not_cached(tmp_path):
         r = c.get("/")
         assert r.status_code == 200 and "ui" in r.text
         assert r.headers["cache-control"] == "no-cache"
+
+
+def slow_argv(job):
+    return [sys.executable, FAKE, "--out", job["output"], "--sleep", "0.3"]
+
+
+@pytest.fixture
+def slow_client(tmp_path):
+    app = create_app({"data_dir": str(tmp_path / "data")}, argv_for=slow_argv)
+    with TestClient(app) as c:
+        yield c
+
+
+def hero_ready(c, style="real"):
+    cid = c.post("/api/characters", json={"name": "a", "style": style, "description": "x"}).json()["id"]
+    c.post(f"/api/characters/{cid}/hero", json={"count": 2}); idle(c)
+    cands = c.get(f"/api/characters/{cid}").json()["hero_candidates"]
+    c.put(f"/api/characters/{cid}/hero", json={"path": cands[0]})
+    return cid, cands
+
+
+def test_double_press_sheet_never_reuses_output_paths(slow_client):
+    cid, _ = hero_ready(slow_client)
+    a = slow_client.post(f"/api/characters/{cid}/sheet", json={}).json()["jobs"]
+    b = slow_client.post(f"/api/characters/{cid}/sheet", json={}).json()["jobs"]
+    outs = [j["output"] for j in a + b]
+    assert len(set(outs)) == len(outs)
+    idle(slow_client)
+
+
+def test_concurrent_generate_presses_queue_each_shot_once(client):
+    import threading
+    cid = make_locked_character(client)
+    pid = client.post("/api/projects", json={"name": "p", "style": "real"}).json()["id"]
+    client.put(f"/api/projects/{pid}/shots", json=[{"character_id": cid, "size": "medium", "description": "d",
+                                                    "lighting": "window"}] * 3)
+    results = []
+    ts = [threading.Thread(target=lambda: results.append(
+        client.post(f"/api/projects/{pid}/generate", json={"count": 2}).json()["jobs"])) for _ in range(4)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert sum(len(r) for r in results) == 6
+    idle(client)
+    shots = client.get(f"/api/projects/{pid}").json()["shots"]
+    assert all(len(s["candidates"]) == len(set(s["candidates"])) == 2 for s in shots)
+
+
+def test_changing_hero_discards_old_sheet_results(slow_client):
+    cid, cands = hero_ready(slow_client)
+    slow_client.post(f"/api/characters/{cid}/sheet", json={})
+    slow_client.put(f"/api/characters/{cid}/hero", json={"path": cands[1]})
+    idle(slow_client)
+    assert slow_client.get(f"/api/characters/{cid}").json()["views"] == {}
+
+
+def test_lock_refused_while_views_pending(slow_client):
+    cid, _ = hero_ready(slow_client)
+    slow_client.post(f"/api/characters/{cid}/sheet", json={}); idle(slow_client)
+    slow_client.post(f"/api/characters/{cid}/views/side/reroll", json={})
+    r = slow_client.post(f"/api/characters/{cid}/lock")
+    assert r.status_code == 409
+    idle(slow_client)
+
+
+def test_second_app_on_same_data_dir_refuses(tmp_path):
+    app = create_app({"data_dir": str(tmp_path / "data")}, argv_for=fake_argv)
+    with TestClient(app):
+        with pytest.raises(RuntimeError, match="เปิดอยู่แล้ว"):
+            with TestClient(create_app({"data_dir": str(tmp_path / "data")}, argv_for=fake_argv)):
+                pass
+
+
+def _finish_job_inside_next_update(client, pid, sid, rel):
+    """Simulate a shot job finishing between a handler's read and its write."""
+    store = client.app_ref.state.store
+    orig = store.update
+    fired = []
+
+    def update(kind, oid, fn):
+        if kind == "projects" and not fired:
+            fired.append(1)
+
+            def add(p):
+                for s in p["shots"]:
+                    if s["id"] == sid:
+                        s["candidates"].append(rel)
+            orig(kind, oid, add)
+        return orig(kind, oid, fn)
+    store.update = update
+
+
+@pytest.mark.parametrize("action", ["put_shots", "reroll_extra"])
+def test_shot_edits_never_drop_a_finished_image(client, action):
+    cid = make_locked_character(client)
+    pid = client.post("/api/projects", json={"name": "p", "style": "real"}).json()["id"]
+    p = client.put(f"/api/projects/{pid}/shots", json=[{"character_id": cid, "size": "medium", "description": "d",
+                                                         "lighting": "window"}]).json()
+    sid = p["shots"][0]["id"]
+    _finish_job_inside_next_update(client, pid, sid, "projects/x/new.png")
+    if action == "put_shots":
+        client.put(f"/api/projects/{pid}/shots", json=[{**p["shots"][0], "description": "changed"}])
+    else:
+        client.post(f"/api/projects/{pid}/shots/{sid}/reroll", json={"extra": "ร่มแดง", "count": 1})
+    idle(client)
+    s = client.get(f"/api/projects/{pid}").json()["shots"][0]
+    assert "projects/x/new.png" in s["candidates"]

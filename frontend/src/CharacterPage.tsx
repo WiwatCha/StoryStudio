@@ -93,7 +93,11 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
     j.target?.character_id === c.id && j.target?.kind === kind && (!view || j.target?.view === view))
   const heroPending = pending('hero'), sheetPending = pending('view')
   const hasSheet = VIEW_ORDER.every(v => c.views[v])
-  const call = (m: string, u: string, b?: unknown) => api(m, u, b).catch(onError)
+  const [sending, setSending] = useState(false)
+  const call = (m: string, u: string, b?: unknown) => {
+    setSending(true)
+    return api(m, u, b).catch(onError).finally(() => setTimeout(() => setSending(false), 1500))
+  }
   const s = seed ? Number(seed) : undefined
 
   let main: { label: string; run: () => void; disabled?: boolean } | null = null
@@ -108,7 +112,7 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
     <div>
       <div className="head">
         <h2>{c.name} <small>{meta.styles[c.style]}</small> {c.locked && <span className="badge ok">🔒 ล็อกแล้ว พร้อมใช้ในสตอรีบอร์ด</span>}</h2>
-        {main && <button className="primary" disabled={main.disabled} onClick={main.run}>{main.label}</button>}
+        {main && <button className="primary" disabled={main.disabled || sending} onClick={main.run}>{main.label}</button>}
       </div>
       {c.description && <p className="muted">{c.description}</p>}
 

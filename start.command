@@ -12,9 +12,13 @@ elif lsof -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
   echo "พอร์ต $PORT ถูกโปรแกรมอื่นใช้อยู่ แก้ค่า port ใน config.json แล้วเปิดใหม่"; read -k1; exit 1
 fi
 echo "กำลังเปิด Story Studio… (ปิดหน้าต่างนี้เพื่อหยุด)"
-caffeinate -ims uv run --project backend uvicorn --factory studio.app:create_default --host 127.0.0.1 --port $PORT --app-dir backend &
+uv sync --project backend -q || { echo "ติดตั้งส่วนประกอบไม่สำเร็จ"; read -k1; exit 1; }
+backend/.venv/bin/uvicorn --factory studio.app:create_default --host 127.0.0.1 --port $PORT --app-dir backend &
 SERVER=$!
-trap "kill $SERVER 2>/dev/null" EXIT INT TERM
-for i in {1..60}; do curl -s "http://127.0.0.1:$PORT/api/meta" >/dev/null && break; sleep 0.5; done
+caffeinate -ims -w $SERVER &
+# Closing this window sends HUP: stop the server cleanly so the running job is requeued and its model stops.
+stop_server() { kill -TERM $SERVER 2>/dev/null; wait $SERVER 2>/dev/null; exit 0 }
+trap stop_server HUP INT TERM
+for i in {1..240}; do curl -s "http://127.0.0.1:$PORT/api/meta" | grep -q '"sizes"' && break; sleep 0.5; done
 open "http://127.0.0.1:$PORT"
 wait $SERVER
