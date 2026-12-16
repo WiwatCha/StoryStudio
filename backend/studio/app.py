@@ -1,0 +1,332 @@
+"""FastAPI app: characters, storyboard, job queue, live status over WebSocket.
+
+Run: uvicorn --factory studio.app:create_default --port 8765
+"""
+import asyncio
+import random
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Callable
+
+import psutil
+from fastapi import Body, FastAPI, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
+
+from . import config, engines, prompts
+from .jobs import JobQueue
+from .store import Store
+
+APP_DIR = Path(__file__).resolve().parents[2]
+HERO_SIZE, VIEW_SIZE, SHOT_SIZE = (1024, 1024), (768, 1024), (1024, 576)
+SHEET_SEED, SHOT_SEED = 201, 301
+
+
+def create_default() -> FastAPI:
+    return create_app(config.load(APP_DIR / "config.json"))
+
+
+def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None) -> FastAPI:
+    store = Store(Path(cfg["data_dir"]))
+    full_cfg = {**config.defaults(), **cfg}
+
+    def on_done(job: dict) -> None:
+        t = job.get("target") or {}
+        rel = store.rel(job["output"])
+        if t.get("kind") == "hero":
+            store.update("characters", t["character_id"], lambda c: c["hero_candidates"].append(rel))
+        elif t.get("kind") == "view":
+            def setv(c):
+                c["views"][t["view"]] = rel
+                c["view_seeds"][t["view"]] = job["seed"]
+            store.update("characters", t["character_id"], setv)
+        elif t.get("kind") == "shot":
+            def adds(p):
+                for s in p["shots"]:
+                    if s["id"] == t["shot_id"]:
+                        s["candidates"].append(rel)
+            store.update("projects", t["project_id"], adds)
+
+    queue = JobQueue(store.root / "jobs.json", argv_for or (lambda j: engines.build(j, full_cfg)), on_done)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        queue.start()
+        yield
+        queue.stop()
+
+    app = FastAPI(title="Story Studio", lifespan=lifespan)
+    app.state.queue, app.state.store = queue, store
+
+    # ---------- helpers ----------
+    def character(cid: str) -> dict:
+        c = store.get("characters", cid)
+        if not c:
+            raise HTTPException(404, "ไม่พบตัวละคร")
+        return c
+
+    def editable(cid: str) -> dict:
+        c = character(cid)
+        if c["locked"]:
+            raise HTTPException(409, "ตัวละครถูกล็อกแล้ว แก้ไขไม่ได้")
+        return c
+
+    def project(pid: str) -> dict:
+        p = store.get("projects", pid)
+        if not p:
+            raise HTTPException(404, "ไม่พบโปรเจกต์")
+        return p
+
+    def free_output(folder: Path, stem: str, seed: int) -> tuple[int, str]:
+        while (folder / f"{stem}_s{seed}.png").exists():
+            seed += 1
+        return seed, str(folder / f"{stem}_s{seed}.png")
+
+    def submit(job: dict) -> dict:
+        try:  # validate now so the user sees a bad size before anything runs
+            engines.build({**job, "refs": job.get("refs") or ["x"]}, full_cfg)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return queue.submit(job)
+
+    def char_refs(c: dict) -> list[str]:
+        refs = [store.abs(c["hero"])] + [store.abs(r) for r in c["refs"] if r != c["hero"]]
+        return refs[:3]
+
+    def view_job(c: dict, view: str, seed: int) -> dict:
+        folder = store.root / "characters" / c["id"] / "sheet"
+        seed, out = free_output(folder, view, seed)
+        refs = char_refs(c)
+        if view == "back":
+            full = c["views"].get("full")
+            refs = refs[:2] + [str(folder / f"full_s{c['_full_seed']}.png") if "_full_seed" in c else store.abs(full)]
+        return {"engine": "flux2", "prompt": prompts.view_prompt(view, c["style"]), "seed": seed,
+                "width": VIEW_SIZE[0], "height": VIEW_SIZE[1], "refs": refs, "output": out,
+                "label": f"{c['name']} · {VIEW_LABELS[view]}",
+                "target": {"kind": "view", "character_id": c["id"], "view": view}}
+
+    def shot_job(p: dict, s: dict, seed: int) -> dict:
+        c = character(s["character_id"])
+        if not c["locked"]:
+            raise HTTPException(400, f"ล็อกตัวละคร {c['name']} ก่อนสร้างช็อต")
+        sheet = {"hero": store.abs(c["hero"]), **{k: store.abs(v) for k, v in c["views"].items()}}
+        folder = store.root / "projects" / p["id"] / "shots" / s["id"]
+        seed, out = free_output(folder, "key", seed)
+        identity = c.get("identity") or c["name"]
+        n = p["shots"].index(s) + 1
+        return {"engine": "flux2", "prompt": prompts.shot_prompt(s, identity, p["style"]), "seed": seed,
+                "width": SHOT_SIZE[0], "height": SHOT_SIZE[1], "refs": prompts.select_refs(s["size"], sheet),
+                "output": out, "label": f"ช็อต {n} · {prompts.SIZES[s['size']][0]}",
+                "target": {"kind": "shot", "project_id": p["id"], "shot_id": s["id"]}}
+
+    # ---------- meta / queue ----------
+    @app.get("/api/meta")
+    def meta():
+        return {"sizes": {k: v[0] for k, v in prompts.SIZES.items()},
+                "lighting": {k: v[0] for k, v in prompts.LIGHTING.items()},
+                "styles": prompts.STYLE_LABELS, "views": VIEW_LABELS}
+
+    @app.get("/api/queue")
+    def get_queue():
+        return queue.snapshot()
+
+    @app.delete("/api/jobs/{jid}")
+    def cancel(jid: str):
+        if not queue.cancel(jid):
+            raise HTTPException(404, "ไม่พบงานที่ยกเลิกได้")
+        return {"ok": True}
+
+    # ---------- characters ----------
+    @app.get("/api/characters")
+    def list_characters():
+        return store.list("characters")
+
+    @app.get("/api/characters/{cid}")
+    def get_character(cid: str):
+        return character(cid)
+
+    @app.post("/api/characters")
+    def new_character(body: dict = Body(...)):
+        name = (body.get("name") or "").strip()
+        if not name or body.get("style") not in prompts.STYLE:
+            raise HTTPException(400, "ต้องใส่ชื่อและเลือกสไตล์")
+        return store.new("characters", name=name, style=body["style"],
+                         description=(body.get("description") or "").strip(), identity="", hero=None,
+                         hero_candidates=[], views={}, view_seeds={}, refs=[], locked=False)
+
+    @app.post("/api/characters/{cid}/refs")
+    async def upload_refs(cid: str, files: list[UploadFile]):
+        c = editable(cid)
+        if not 1 <= len(files) <= 3:
+            raise HTTPException(400, "ใส่รูปอ้างอิง 1-3 รูป")
+        folder = store.root / "characters" / cid / "refs"
+        folder.mkdir(parents=True, exist_ok=True)
+        rels = []
+        for i, f in enumerate(files, 1):
+            ext = Path(f.filename or "x.png").suffix.lower() or ".png"
+            dest = folder / f"ref{i}_{uuid.uuid4().hex[:4]}{ext}"
+            dest.write_bytes(await f.read())
+            rels.append(store.rel(str(dest)))
+
+        def setrefs(ch):
+            ch["refs"] = rels
+            ch["hero"] = rels[0]
+            ch["hero_candidates"] = list(rels)
+        return store.update("characters", c["id"], setrefs)
+
+    @app.post("/api/characters/{cid}/hero")
+    def make_hero(cid: str, body: dict = Body(default={})):
+        c = editable(cid)
+        if not c["description"]:
+            raise HTTPException(400, "พิมพ์คำบรรยายตัวละครก่อน")
+        count = max(1, min(int(body.get("count", 4)), 8))
+        base = int(body.get("seed") or random.randint(1, 99_999))
+        folder = store.root / "characters" / cid / "hero"
+        jobs = []
+        for i in range(count):
+            seed, out = free_output(folder, "hero", base + i)
+            jobs.append(submit({"engine": "zimage", "prompt": prompts.hero_prompt(c["description"], c["style"]),
+                                "seed": seed, "width": HERO_SIZE[0], "height": HERO_SIZE[1], "output": out,
+                                "label": f"{c['name']} · หน้าตัวละคร {i + 1}",
+                                "target": {"kind": "hero", "character_id": cid}}))
+        return {"jobs": jobs}
+
+    @app.put("/api/characters/{cid}/hero")
+    def pick_hero(cid: str, body: dict = Body(...)):
+        c = editable(cid)
+        if body.get("path") not in c["hero_candidates"]:
+            raise HTTPException(400, "เลือกจากภาพที่สร้างไว้เท่านั้น")
+        return store.update("characters", cid, lambda ch: ch.update(hero=body["path"], views={}, view_seeds={}))
+
+    @app.post("/api/characters/{cid}/sheet")
+    def make_sheet(cid: str, body: dict = Body(default={})):
+        c = editable(cid)
+        if not c["hero"]:
+            raise HTTPException(400, "เลือกหน้าตัวละครก่อน")
+        seed = int(body.get("seed") or SHEET_SEED)
+        jobs = []
+        for view in prompts.VIEW_ORDER:
+            j = view_job(c, view, seed)
+            if view == "full":
+                c["_full_seed"] = j["seed"]  # back view references the full body being made now
+            jobs.append(submit(j))
+        return {"jobs": jobs}
+
+    @app.post("/api/characters/{cid}/views/{view}/reroll")
+    def reroll_view(cid: str, view: str, body: dict = Body(default={})):
+        c = editable(cid)
+        if view not in prompts.VIEWS:
+            raise HTTPException(400, "ไม่รู้จักมุมนี้")
+        if view == "back" and "full" not in c["views"]:
+            raise HTTPException(400, "ต้องมีภาพเต็มตัวก่อน")
+        if not c["hero"]:
+            raise HTTPException(400, "เลือกหน้าตัวละครก่อน")
+        return {"jobs": [submit(view_job(c, view, int(body.get("seed") or random.randint(1, 99_999))))]}
+
+    @app.post("/api/characters/{cid}/lock")
+    def lock(cid: str):
+        c = editable(cid)
+        missing = [v for v in prompts.VIEW_ORDER if v not in c["views"]]
+        if not c["hero"] or missing:
+            raise HTTPException(400, "ต้องมีหน้าตัวละครและชุดต้นแบบครบ 4 มุมก่อนล็อก")
+        return store.update("characters", cid, lambda ch: ch.update(
+            locked=True, identity=ch["description"] or ch["name"]))
+
+    # ---------- projects ----------
+    @app.get("/api/projects")
+    def list_projects():
+        return store.list("projects")
+
+    @app.get("/api/projects/{pid}")
+    def get_project(pid: str):
+        return project(pid)
+
+    @app.post("/api/projects")
+    def new_project(body: dict = Body(...)):
+        if not (body.get("name") or "").strip() or body.get("style") not in prompts.STYLE:
+            raise HTTPException(400, "ต้องใส่ชื่อและเลือกสไตล์")
+        return store.new("projects", name=body["name"].strip(), style=body["style"], shots=[])
+
+    @app.put("/api/projects/{pid}/shots")
+    def put_shots(pid: str, shots: list[dict] = Body(...)):
+        p = project(pid)
+        old = {s["id"]: s for s in p["shots"]}
+        new = []
+        for s in shots:
+            if s.get("size") not in prompts.SIZES or s.get("lighting") not in prompts.LIGHTING:
+                raise HTTPException(400, "ขนาดช็อตหรือแสงไม่ถูกต้อง")
+            prev = old.get(s.get("id") or "", {})
+            desc = (s.get("description") or "").strip()
+            new.append({"id": prev.get("id") or uuid.uuid4().hex[:6], "character_id": s["character_id"],
+                        "size": s["size"], "description": desc, "lighting": s["lighting"],
+                        "extra": (s.get("extra") or "").strip(),
+                        "candidates": prev.get("candidates", []), "chosen": prev.get("chosen"),
+                        "warning": prompts.backlight_warning(desc + " " + (s.get("extra") or ""))})
+        return store.update("projects", pid, lambda pr: pr.update(shots=new))
+
+    def busy_shots() -> set[str]:
+        return {j["target"]["shot_id"] for j in queue.snapshot()["jobs"]
+                if j["status"] in ("queued", "running") and (j.get("target") or {}).get("kind") == "shot"}
+
+    @app.post("/api/projects/{pid}/generate")
+    def generate(pid: str, body: dict = Body(default={})):
+        p = project(pid)
+        count = max(1, min(int(body.get("count", 4)), 8))
+        busy = busy_shots()
+        todo = [s for s in p["shots"] if not s["candidates"] and s["id"] not in busy]
+        planned = [(s, shot_job(p, s, SHOT_SEED)) for s in todo]  # raises before queuing anything
+        jobs = []
+        for s, first in planned:
+            for i in range(count):
+                jobs.append(submit(shot_job(p, s, SHOT_SEED + i) if i else first))
+        return {"jobs": jobs}
+
+    @app.post("/api/projects/{pid}/shots/{sid}/reroll")
+    def reroll_shot(pid: str, sid: str, body: dict = Body(default={})):
+        p = project(pid)
+        s = next((x for x in p["shots"] if x["id"] == sid), None)
+        if not s:
+            raise HTTPException(404, "ไม่พบช็อต")
+        if "extra" in body:
+            s["extra"] = (body["extra"] or "").strip()
+            s["warning"] = prompts.backlight_warning(s["description"] + " " + s["extra"])
+            store.update("projects", pid, lambda pr: pr.update(shots=p["shots"]))
+        count = max(1, min(int(body.get("count", 2)), 8))
+        base = random.randint(1, 99_999)
+        return {"jobs": [submit(shot_job(p, s, base + i)) for i in range(count)]}
+
+    @app.put("/api/projects/{pid}/shots/{sid}/pick")
+    def pick_shot(pid: str, sid: str, body: dict = Body(...)):
+        p = project(pid)
+        s = next((x for x in p["shots"] if x["id"] == sid), None)
+        if not s or body.get("path") not in s["candidates"]:
+            raise HTTPException(400, "เลือกจากภาพที่สร้างไว้เท่านั้น")
+
+        def pick(pr):
+            for x in pr["shots"]:
+                if x["id"] == sid:
+                    x["chosen"] = body["path"]
+        return store.update("projects", pid, pick)
+
+    # ---------- live status ----------
+    @app.websocket("/ws")
+    async def ws(sock: WebSocket):
+        await sock.accept()
+        try:
+            while True:
+                vm = psutil.virtual_memory()
+                await sock.send_json({"queue": queue.snapshot(), "rev": store.rev,
+                                      "ram": {"used_gb": round((vm.total - vm.available) / 2**30, 1),
+                                              "total_gb": round(vm.total / 2**30, 1)}})
+                await asyncio.sleep(1)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+
+    app.mount("/files", StaticFiles(directory=store.root), name="files")
+    dist = APP_DIR / "frontend" / "dist"
+    if dist.exists():
+        app.mount("/", StaticFiles(directory=dist, html=True), name="ui")
+    return app
+
+
+VIEW_LABELS = {"threeq": "หันเฉียง", "side": "ด้านข้าง", "full": "เต็มตัว", "back": "ด้านหลัง"}
