@@ -26,7 +26,8 @@ def create_default() -> FastAPI:
     return create_app(config.load(APP_DIR / "config.json"))
 
 
-def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None) -> FastAPI:
+def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
+               ui_dir: Path | None = None) -> FastAPI:
     store = Store(Path(cfg["data_dir"]))
     full_cfg = {**config.defaults(), **cfg}
 
@@ -323,10 +324,20 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None) -
             pass
 
     app.mount("/files", StaticFiles(directory=store.root), name="files")
-    dist = APP_DIR / "frontend" / "dist"
+    dist = Path(ui_dir) if ui_dir else APP_DIR / "frontend" / "dist"
     if dist.exists():
-        app.mount("/", StaticFiles(directory=dist, html=True), name="ui")
+        app.mount("/", NoCacheHTML(directory=dist, html=True), name="ui")
     return app
+
+
+class NoCacheHTML(StaticFiles):
+    """The page itself is always revalidated so an updated app shows up on reload (assets are hashed)."""
+
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        if resp.media_type == "text/html":
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
 
 VIEW_LABELS = {"threeq": "หันเฉียง", "side": "ด้านข้าง", "full": "เต็มตัว", "back": "ด้านหลัง"}

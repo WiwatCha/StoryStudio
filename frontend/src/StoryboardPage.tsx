@@ -94,7 +94,7 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
       <div className="head">
         <h2>{p.name} <small>{meta.styles[p.style]}</small></h2>
         <button className="primary" disabled={!ready || !todo} onClick={generateAll}>
-          {anyPending ? `กำลังสร้าง… (${anyPending} ภาพ)` : todo ? `สร้างทุกช็อต (${todo} ช็อต)` : 'ทุกช็อตมีภาพแล้ว'}
+          {anyPending ? `กำลังสร้าง… (${anyPending} ภาพ)` : !shots.length ? 'เพิ่มช็อตก่อน' : todo ? `สร้างทุกช็อต (${todo} ช็อต)` : 'ทุกช็อตมีภาพแล้ว'}
         </button>
       </div>
       {shots.map((s, i) => {

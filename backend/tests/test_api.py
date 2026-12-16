@@ -147,3 +147,14 @@ def test_sheet_prompts_carry_description(client):
     jobs = client.post(f"/api/characters/{cid}/sheet", json={}).json()["jobs"]
     assert all(j["prompt"].startswith("ใส่คาร์ดิแกนสีครีม") for j in jobs)
     idle(client)
+
+
+def test_ui_page_is_not_cached(tmp_path):
+    ui = tmp_path / "dist"
+    ui.mkdir()
+    (ui / "index.html").write_text("<html>ui</html>")
+    app = create_app({"data_dir": str(tmp_path / "data")}, argv_for=fake_argv, ui_dir=ui)
+    with TestClient(app) as c:
+        r = c.get("/")
+        assert r.status_code == 200 and "ui" in r.text
+        assert r.headers["cache-control"] == "no-cache"
