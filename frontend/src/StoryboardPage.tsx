@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, BACKLIGHT, img, pendingFor, type Character, type Live, type Meta, type Project, type Shot } from './api'
+import { api, BACKLIGHT, img, pendingFor, useEngine, type Character, type Live, type Meta, type Project, type Shot } from './api'
+import { EnginePicker } from './EnginePicker'
 import { Thumb } from './CharacterPage'
 
 const blank = (cid: string): Shot => ({ character_id: cid, size: 'medium', description: '', lighting: 'soft_day', extra: '', candidates: [], chosen: null, warning: false })
@@ -55,6 +56,7 @@ function NewProject({ meta, onCreated, onError }: { meta: Meta; onCreated: (p: P
 
 function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character[]; live: Live | null; meta: Meta; onError: (e: unknown) => void }) {
   const [shots, setShots] = useState<Shot[]>(p.shots)
+  const [engine, setEngine] = useEngine(meta)
   const [count, setCount] = useState(4)
   const [zoom, setZoom] = useState<string | null>(null)
   const dirty = useRef(false)
@@ -85,13 +87,13 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
 
   const generateAll = async () => {
     setSending(true)
-    try { await save(); await api('POST', `/api/projects/${p.id}/generate`, { count }) } catch (e) { onError(e) }
+    try { await save(); await api('POST', `/api/projects/${p.id}/generate`, { count, engine }) } catch (e) { onError(e) }
     finally { setTimeout(() => setSending(false), 1500) }  // until the live queue shows the new jobs
   }
   const reroll = async (s: Shot, extra?: string) => {
     try {
       if (dirty.current) await save()
-      await api('POST', `/api/projects/${p.id}/shots/${s.id}/reroll`, extra === undefined ? { count: 2 } : { count: 2, extra })
+      await api('POST', `/api/projects/${p.id}/shots/${s.id}/reroll`, extra === undefined ? { count: 2, engine } : { count: 2, extra, engine })
     } catch (e) { onError(e) }
   }
 
@@ -156,6 +158,7 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
       })}
       <button className="ghost wide-btn" onClick={() => { const n = [...shots, blank(chars[chars.length - 1].id)]; setShots(n); dirty.current = true }}>＋ เพิ่มช็อต</button>
       <details className="adv"><summary>ปรับละเอียด</summary>
+        <EnginePicker meta={meta} value={engine} onChange={setEngine} />
         <label>จำนวนภาพต่อช็อตเมื่อกด “สร้างทุกช็อต”<input type="number" min={1} max={8} value={count} onChange={e => setCount(Number(e.target.value))} /></label>
       </details>
       {zoom && <div className="zoom" onClick={() => setZoom(null)}><img src={img(zoom)} alt="" /></div>}

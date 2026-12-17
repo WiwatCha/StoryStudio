@@ -43,3 +43,28 @@ def test_flux2_needs_refs():
     with pytest.raises(ValueError):
         build({"engine": "flux2", "prompt": "p", "seed": 1, "width": 1024, "height": 576,
                "refs": [], "output": "/o"}, CFG)
+
+
+CFG3 = {**CFG, "flux3_bin": "/f3", "flux3_model": "/f3m"}
+
+
+def test_flux3_argv_with_refs_in_order():
+    job = {"engine": "flux3", "prompt": "p", "seed": 301, "width": 1024, "height": 576,
+           "refs": ["/a.png", "/b.png"], "output": "/o.png"}
+    assert build(job, CFG3) == ["/f3", "--model", "/f3m", "--image-paths", "/a.png", "/b.png",
+                                "--width", "1024", "--height", "576", "--seed", "301",
+                                "--prompt", "p", "--output", "/o.png"]
+
+
+def test_flux3_float16_only_when_configured():
+    job = {"engine": "flux3", "prompt": "p", "seed": 1, "width": 1024, "height": 576,
+           "refs": ["/a.png"], "output": "/o.png"}
+    argv = build(job, {**CFG3, "flux3_float16": True})
+    assert argv[argv.index("--compute-precision") + 1] == "float16"
+    assert "--compute-precision" not in build(job, CFG3)
+
+
+def test_flux3_needs_refs():
+    with pytest.raises(ValueError):
+        build({"engine": "flux3", "prompt": "p", "seed": 1, "width": 1024, "height": 576,
+               "refs": [], "output": "/o.png"}, CFG3)

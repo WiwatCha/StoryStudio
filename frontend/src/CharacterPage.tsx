@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, img, pendingFor, type Character, type Live, type Meta } from './api'
+import { api, img, pendingFor, useEngine, type Character, type Live, type Meta } from './api'
+import { EnginePicker } from './EnginePicker'
 
 const VIEW_ORDER = ['threeq', 'side', 'full', 'back']
 
@@ -88,6 +89,7 @@ function NewCharacter({ meta, onCreated, onError }: { meta: Meta; onCreated: (c:
 function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live | null; meta: Meta; onError: (e: unknown) => void }) {
   const [count, setCount] = useState(4)
   const [seed, setSeed] = useState('')
+  const [engine, setEngine] = useEngine(meta)
   const [zoom, setZoom] = useState<string | null>(null)
   const pending = (kind: string, view?: string) => pendingFor(live?.queue, j =>
     j.target?.character_id === c.id && j.target?.kind === kind && (!view || j.target?.view === view))
@@ -104,7 +106,7 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
   if (!c.locked) {
     if (!c.hero && c.hero_candidates.length && !heroPending) main = { label: 'แตะเลือกหน้าที่ชอบด้านล่าง', disabled: true, run: () => {} }
     else if (!c.hero) main = { label: heroPending ? 'กำลังสร้างหน้าตัวละคร…' : 'สร้างหน้าตัวละคร', disabled: !!heroPending || !c.description, run: () => call('POST', `/api/characters/${c.id}/hero`, { count, seed: s }) }
-    else if (!hasSheet) main = { label: sheetPending ? 'กำลังสร้างชุดต้นแบบ…' : 'สร้างชุดต้นแบบ', disabled: !!sheetPending, run: () => call('POST', `/api/characters/${c.id}/sheet`, { seed: s }) }
+    else if (!hasSheet) main = { label: sheetPending ? 'กำลังสร้างชุดต้นแบบ…' : 'สร้างชุดต้นแบบ', disabled: !!sheetPending, run: () => call('POST', `/api/characters/${c.id}/sheet`, { seed: s, engine }) }
     else main = { label: 'ล็อกตัวละคร', disabled: !!sheetPending, run: () => call('POST', `/api/characters/${c.id}/lock`) }
   }
 
@@ -135,7 +137,7 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
               {c.views[v] ? <Thumb src={c.views[v]} onZoom={setZoom} /> : <div className="thumb wait">{pending('view', v) ? 'กำลังสร้าง…' : 'ยังไม่มี'}</div>}
               <div className="row"><span>{meta.views[v]}</span>
                 {!c.locked && c.views[v] && !pending('view', v) &&
-                  <button className="link" onClick={() => call('POST', `/api/characters/${c.id}/views/${v}/reroll`, {})}>สุ่มใหม่</button>}
+                  <button className="link" onClick={() => call('POST', `/api/characters/${c.id}/views/${v}/reroll`, { engine })}>สุ่มใหม่</button>}
               </div>
             </div>
           ))}
@@ -144,6 +146,7 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
 
       {!c.locked && <details className="adv"><summary>ปรับละเอียด</summary>
         <label>จำนวนหน้าตัวละครที่สุ่ม<input type="number" min={1} max={8} value={count} onChange={e => setCount(Number(e.target.value))} /></label>
+        <EnginePicker meta={meta} value={engine} onChange={setEngine} />
         <label>เลขสุ่ม (seed) — เว้นว่างไว้ได้<input value={seed} onChange={e => setSeed(e.target.value.replace(/\D/g, ''))} /></label>
       </details>}
       {zoom && <div className="zoom" onClick={() => setZoom(null)}><img src={img(zoom)} alt="" /></div>}

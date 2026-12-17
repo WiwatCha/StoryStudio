@@ -1,7 +1,8 @@
 """Build argv for the MLX command-line engines (flags checked against --help, Dec 2026)."""
 from .validate import check_frames, check_size
 
-ENGINES = ("zimage", "flux2", "ltx")
+ENGINES = ("zimage", "flux2", "flux3", "ltx")
+EDIT_ENGINES = {"flux3": "แม่นยำ (FLUX 3)", "flux2": "เร็ว (FLUX.2)"}
 
 
 def build(job: dict, cfg: dict) -> list[str]:
@@ -12,11 +13,12 @@ def build(job: dict, cfg: dict) -> list[str]:
     if e == "zimage":
         return [cfg["zimage_bin"], "--model", cfg["zimage_model"], "--width", str(w), "--height", str(h),
                 "--steps", "9", "--seed", seed, "--prompt", prompt, "--output", out]
-    if e == "flux2":
+    if e in EDIT_ENGINES:
         refs = list(job.get("refs") or [])
         if not refs:
             raise ValueError("ต้องมีภาพอ้างอิงอย่างน้อย 1 ภาพ")
-        return [cfg["flux2_bin"], "--model", cfg["flux2_model"], "--image-paths", *refs,
+        extra = ["--compute-precision", "float16"] if e == "flux3" and cfg.get("flux3_float16") else []
+        return [cfg[f"{e}_bin"], "--model", cfg[f"{e}_model"], *extra, "--image-paths", *refs,
                 "--width", str(w), "--height", str(h), "--seed", seed, "--prompt", prompt, "--output", out]
     if e == "ltx":
         n = int(job["frames"])

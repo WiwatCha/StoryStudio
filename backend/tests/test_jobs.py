@@ -204,3 +204,8 @@ def test_kill_tree_on_exited_unreaped_process_is_safe():
     time.sleep(0.5)  # exited but not yet reaped (zombie group leader)
     _kill_tree(p)
     _kill_tree(p)
+
+
+def test_flux3_has_its_own_eta_default():
+    from studio.jobs import DEFAULT_SECONDS
+    assert 300 <= DEFAULT_SECONDS["flux3"] <= 600
