@@ -300,3 +300,23 @@ def test_worker_request_for_higgs():
                        "seed": 4, "instruct": "unused"})
     assert r == {"text": "<|emotion:anger|>No!", "ref_audio": "/r.wav", "ref_text": "hi", "seed": 4,
                  "temperature": 1.0, "max_new_tokens": 2048}
+
+
+def test_changing_character_voice_clears_sample_used_by_higgs(h):
+    pid, p = with_takes(h)
+    cid = p["shots"][0]["character_id"]
+    h.post(f"/api/characters/{cid}/voice/preview", json={"lang": "th"})
+    idle(h)
+    assert h.get(f"/api/characters/{cid}").json()["voice"]["preview"]
+    ch = h.put(f"/api/characters/{cid}/voice", json={"mode": "design", "instruct": "A deep old man's voice"}).json()
+    assert not ch["voice"].get("preview") and not ch["voice"].get("preview_text")
+
+
+def test_worker_reads_cached_transcript_and_refuses_empty(tmp_path, monkeypatch):
+    cache = tmp_path / "ref.txt"
+    cache.write_text("Hello there.")
+    assert voice.ref_text_for({"ref_audio": "r.wav", "transcript_cache": str(cache)}) == "Hello there."
+    cache.write_text("  ")
+    monkeypatch.setattr(voice, "transcribe", lambda *a: "")
+    with pytest.raises(SystemExit):
+        voice.ref_text_for({"ref_audio": "r.wav", "transcript_cache": str(cache), "whisper": "w"})

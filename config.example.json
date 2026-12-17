@@ -1,0 +1,22 @@
+{
+  "zimage_bin": "~/Downloads/ECHOES of LUMEN Asset (M1)/zimg-env/bin/mflux-generate-z-image-turbo",
+  "flux2_bin": "~/Downloads/ECHOES of LUMEN Asset (M1)/zimg-env/bin/mflux-generate-flux2-edit",
+  "ltx_bin": "~/Downloads/MLX-VIDEO/ltx-2-mlx/.venv/bin/ltx-2-mlx",
+  "zimage_model": "~/Downloads/Z-Image Turbo",
+  "flux2_model": "~/Downloads/FLUX2-Klein-4B",
+  "flux3_bin": "~/Downloads/ECHOES of LUMEN Asset (M1)/zimg-env/bin/mflux-generate-flux3-edit",
+  "flux3_model": "~/Downloads/models-bakeoff/flux3-klein-q8",
+  "flux3_float16": true,
+  "edit_engine": "flux3",
+  "translate": true,
+  "lms_bin": "~/.lmstudio/bin/lms",
+  "llm_url": "http://localhost:1234/v1",
+  "translate_model": "huihui-qwen3.5-9b-abliterated",
+  "ltx_model": "~/Downloads/MLX-VIDEO/ltx-2.3-mlx-q4",
+  "tts_python": "~/Downloads/StoryStudio-TTS/.venv/bin/python",
+  "tts_model": "~/Downloads/models-tts/VoxCPM2-8bit",
+  "higgs_model": "~/Downloads/models-tts/higgs-tts-3-4b",
+  "whisper_model": "~/Downloads/models-tts/whisper-large-v3-turbo",
+  "data_dir": "studio_data",
+  "port": 8790
+}

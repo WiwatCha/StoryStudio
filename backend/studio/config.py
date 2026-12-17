@@ -39,4 +39,5 @@ def load(path: Path) -> dict:
     if path.exists():
         cfg.update(json.loads(path.read_text()))
     path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
-    return cfg
+    # config.example.json uses ~ so it fits any Mac
+    return {k: str(Path(v).expanduser()) if isinstance(v, str) and v.startswith("~") else v for k, v in cfg.items()}

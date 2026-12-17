@@ -1,3 +1,4 @@
+from pathlib import Path
 from studio.config import load
 
 
@@ -30,3 +31,11 @@ def test_flux3_is_the_default_edit_engine(tmp_path):
     assert cfg["flux3_model"].endswith("models-bakeoff/flux3-klein-q8")
     assert cfg["edit_engine"] == "flux3"
     assert cfg["flux3_float16"] is True  # M1: ~26% faster, same image (measured 2026-12-17)
+
+
+def test_tilde_paths_from_example_are_expanded(tmp_path):
+    p = tmp_path / "config.json"
+    p.write_text('{"ltx_model": "~/Downloads/x", "port": 8790}')
+    from studio import config
+    cfg = config.load(p)
+    assert cfg["ltx_model"] == str(Path.home() / "Downloads" / "x") and cfg["port"] == 8790

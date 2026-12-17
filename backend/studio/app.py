@@ -769,9 +769,10 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
 
         def put(c):
             v = c.setdefault("voice", {})
-            v["mode"] = mode
-            if "instruct" in body:
-                v["instruct"] = (body.get("instruct") or "").strip()
+            ins = (body.get("instruct") or "").strip() if "instruct" in body else v.get("instruct")
+            if (mode, ins) != (v.get("mode"), v.get("instruct")):  # the old sample no longer matches this voice
+                v.update(preview=None, preview_text=None)
+            v["mode"], v["instruct"] = mode, ins
         return store.update("characters", cid, put)
 
     @app.post("/api/characters/{cid}/voice/ref")
@@ -864,7 +865,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             raise HTTPException(400, "บรรทัดนี้ยังไม่มีข้อความ")
         engine = ln.get("engine") or p.get("voice_engine") or "voxcpm"
         if not installed(engine):
-            raise HTTPException(400, "เครื่องนี้ยังไม่ได้ติดตั้งโมเดลเสียง Higgs เลือก VoxCPM2 แทน")
+            raise HTTPException(400, "เครื่องนี้ยังไม่ได้ติดตั้งโมเดลเสียง Higgs เลือก VoxCPM2 แทน" if engine == "higgs"
+                                else "ไม่พบโมเดลเสียง VoxCPM2 ตรวจ tts_model ใน config.json")
         n = p["shots"].index(s) + 1
         who = "ผู้บรรยาย" if ln["speaker"] == "narrator" else character(ln["speaker"])["name"]
         emo = ln.get("emotion") if engine == "higgs" else None

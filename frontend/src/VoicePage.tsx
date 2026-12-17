@@ -217,7 +217,8 @@ function ShotLines({ p, s, i, meta, chars, onError, jobsOf }: {
                     {chars.map(c => <option key={c.id} value={c.id}>🗣️ {c.name}</option>)}
                   </select>
                   <select value={ln.engine ?? ''} title="โมเดลเสียงของบรรทัดนี้"
-                    onChange={e => save(lines.map((x, j) => j === k ? { ...x, engine: e.target.value || null } : x))}>
+                    onChange={e => save(lines.map((x, j) => j === k ? { ...x, engine: e.target.value || null,
+                      emotion: (e.target.value || p.voice_engine || 'voxcpm') === 'higgs' ? x.emotion : null } : x))}>
                     <option value="">ตามเรื่อง ({ENGINE_NAME[p.voice_engine ?? 'voxcpm']})</option>
                     <option value="voxcpm">VoxCPM2</option>
                     <option value="higgs" disabled={!meta.tts_engines?.higgs?.installed}>Higgs</option>

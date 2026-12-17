@@ -7,3 +7,21 @@ frontend/dist/
 __pycache__/
 .pytest_cache/
 .DS_Store
+# never published: screenshots show generated characters from private references
+docs/ui-review/
+# models, voices, media, logs, secrets
+*.safetensors
+*.gguf
+*.bin
+*.pt
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.mp4
+*.mov
+*.log
+.env
+*.token
+.venv/
+node_modules/

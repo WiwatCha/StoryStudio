@@ -4,6 +4,7 @@ usage: python voice.py IN.json   where IN.json = {"model", "text", "output", "se
 Only the stdlib is imported at module level, so the app can import request() and wav_seconds() too.
 """
 import json
+import os
 import sys
 import time
 import wave
@@ -47,6 +48,21 @@ def transcribe(path: str, whisper: str, cache: str | None) -> str:
     return text
 
 
+def ref_text_for(job: dict) -> str:
+    """Words of the Higgs reference clip: the cached transcript when an earlier job wrote one, else Whisper."""
+    cache = job.get("transcript_cache")
+    if cache and os.path.exists(cache):
+        with open(cache, encoding="utf-8") as f:
+            text = f.read().strip()
+        if text:
+            return text
+    text = transcribe(job["ref_audio"], job["whisper"], cache)
+    if not text.strip():
+        print("ถอดคำจากคลิปต้นแบบไม่ได้ ลองใช้คลิปที่พูดชัดกว่านี้", flush=True)
+        raise SystemExit(1)
+    return text
+
+
 def main(argv: list[str]) -> int:
     job = json.load(open(argv[1], encoding="utf-8"))
     kw = request(job)
@@ -55,7 +71,9 @@ def main(argv: list[str]) -> int:
     from mlx_audio.tts.utils import load
 
     if job.get("engine") == "higgs" and not kw.get("ref_text"):
-        kw["ref_text"] = transcribe(job["ref_audio"], job["whisper"], job.get("transcript_cache"))
+        kw["ref_text"] = ref_text_for(job)
+        import gc
+        gc.collect()
         mx.clear_cache()
     seed = kw["seed"] if job.get("engine") == "higgs" else kw.pop("seed")
     t = time.time()
