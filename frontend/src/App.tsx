@@ -5,10 +5,11 @@ import StoryboardPage from './StoryboardPage'
 import StoryPage from './StoryPage'
 import VideoPage from './VideoPage'
 import EditPage from './EditPage'
+import VoicePage from './VoicePage'
 import QueueBar from './QueueBar'
 import { journeyStep } from './journey'
 
-export type Tab = 'char' | 'story' | 'board' | 'video' | 'edit'
+export type Tab = 'char' | 'story' | 'board' | 'video' | 'voice' | 'edit'
 type Toast = { id: number; text: string }
 
 const STEPS: { n: number; tab?: Tab; label: string }[] = [
@@ -16,7 +17,8 @@ const STEPS: { n: number; tab?: Tab; label: string }[] = [
   { n: 2, tab: 'story', label: 'เรื่อง' },
   { n: 3, tab: 'board', label: 'สตอรีบอร์ด' },
   { n: 4, tab: 'video', label: 'วิดีโอ' },
-  { n: 5, tab: 'edit', label: 'ตัดต่อ' },
+  { n: 5, tab: 'voice', label: 'เสียงพากย์' },
+  { n: 6, tab: 'edit', label: 'ตัดต่อ' },
 ]
 
 export default function App() {
@@ -75,9 +77,11 @@ export default function App() {
       {meta && tab === 'board' && <StoryboardPage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
         goChars={() => setTab('char')} goVideo={() => setTab('video')} />}
       {meta && tab === 'video' && <VideoPage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
-        goBoard={() => setTab('board')} goEdit={() => setTab('edit')} />}
+        goBoard={() => setTab('board')} goEdit={() => setTab('voice')} />}
+      {meta && tab === 'voice' && <VoicePage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
+        goVideo={() => setTab('video')} goEdit={() => setTab('edit')} />}
       {meta && tab === 'edit' && <EditPage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
-        goVideo={() => setTab('video')} />}
+        goVideo={() => setTab('voice')} />}
       <div className="toasts" role="status">
         {toasts.map(t => (
           <div key={t.id} className="toast" onClick={() => setToasts(x => x.filter(y => y.id !== t.id))}>

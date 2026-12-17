@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 export type Job = {
   id: string; engine: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
   label?: string; progress: [number, number]; error?: string; finished?: number; seconds?: number; peak_gb?: number
-  target?: { kind: string; character_id?: string; project_id?: string; shot_id?: string; view?: string }
+  target?: { kind: string; character_id?: string; project_id?: string; shot_id?: string; view?: string; line_id?: string }
 }
 export type Queue = { jobs: Job[]; current: Job | null; queued: number; eta_s: number; avg?: Record<string, number> }
 export type Live = { queue: Queue; ram: { used_gb: number; total_gb: number }; rev: number }
@@ -11,13 +11,18 @@ export type Character = {
   id: string; name: string; style: string; description: string; hero: string | null
   hero_candidates: string[]; views: Record<string, string>; refs: string[]; locked: boolean
   identity?: string; en?: Record<string, string>  // English look text for the image models
+  voice?: Voice
 }
+export type Voice = { mode?: 'design' | 'clone'; instruct?: string; ref?: string | null; preview?: string | null }
+export type LineTake = { path: string; seed: number; seconds: number }
+export type Line = { id?: string; speaker: string; lang: string; text: string; offset: number; takes?: LineTake[]; take?: string | null }
 export type Take = { path: string; seed: number; quality: string; level: string; frames: number; extended?: boolean }
 export type Shot = {
   id?: string; character_id: string; size: string; description: string; lighting: string; extra: string
   candidates: string[]; chosen: string | null; warning: boolean
   en?: Record<string, string>  // English sent to the image model, keyed by the Thai text
   camera?: string; motion?: string; duration?: number; takes?: Take[]; take?: string | null
+  lines?: Line[]
 }
 export type Draft = { id?: string; character_id: string; size: string; description: string; en: string; lighting: string; camera: string; motion: string; duration: number }
 export type Edit = {
@@ -28,6 +33,7 @@ export type Project = {
   id: string; name: string; style: string; shots: Shot[]; aspect?: string
   story?: { idea: string; character_ids: string[]; n: number }; draft?: Draft[] | null; edit?: Edit
   exports?: { path: string; folder: string; created: number }[]
+  narrator?: { instruct: string; preview?: string | null }
 }
 export type Meta = {
   sizes: Record<string, string>; lighting: Record<string, string>
@@ -35,6 +41,7 @@ export type Meta = {
   edit_engines?: Record<string, string>; edit_engine?: string
   cameras?: Record<string, string>; levels?: Record<string, string>
   qualities?: Record<string, { label: string; frames: number; size: [number, number] }>
+  langs?: Record<string, string>; voice_presets?: Record<string, string>
 }
 
 /** Image model for sheet views and keyframes, remembered in this browser. */

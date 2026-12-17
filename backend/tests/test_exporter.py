@@ -101,3 +101,36 @@ def test_clean_png_drops_text_chunks(tmp_path):
     out = (tmp_path / "b.png").read_bytes()
     assert b"secret" not in out and b"tEXt" not in out and b"iTXt" not in out
     assert out.startswith(b"\x89PNG") and b"IDAT" in out and out.endswith(chunk(b"IEND", b""))
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_render_with_voice_ducks_music(tmp_path):
+    """Silent clips + quiet music + a loud voice at 1.0 s: the voice is there, music dips while it speaks."""
+    make_clip(tmp_path / "a.mp4", "red", audio=False)
+    make_clip(tmp_path / "b.mp4", "blue", audio=False)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=220:duration=8",
+                    str(tmp_path / "m.mp3")], check=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=1000:duration=1",
+                    "-metadata", "comment=PROMPT voice", str(tmp_path / "v.wav")], check=True)
+    s = spec(tmp_path, clips=[{"shot": 1, "path": str(tmp_path / "a.mp4"), "start": 0, "end": None},
+                              {"shot": 2, "path": str(tmp_path / "b.mp4"), "start": 0, "end": None}],
+             music=str(tmp_path / "m.mp3"), stills=[], needles=["PROMPT"], subs=[], xfade=0)
+    s["music_vol"] = 1.0
+    s["voices"] = [{"path": str(tmp_path / "v.wav"), "clip": 0, "offset": 1.0}]
+    (tmp_path / "spec.json").write_text(json.dumps(s, ensure_ascii=False))
+    r = subprocess.run(["python", exporter.__file__, str(tmp_path / "spec.json")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(tmp_path / "out.mp4"), "-f", "s16le", "-ac", "1",
+                          "-ar", "8000", "-"], capture_output=True).stdout
+    import array
+    import cmath
+    a = array.array("h", raw)
+
+    def tone(freq, t0, t1):  # strength of one frequency in a window (single DFT bin)
+        seg = a[int(t0 * 8000):int(t1 * 8000)]
+        return abs(sum(x * cmath.exp(-2j * cmath.pi * freq * n / 8000) for n, x in enumerate(seg))) / len(seg)
+    assert tone(1000, 1.2, 1.8) > 500  # the voice is there
+    music_alone, music_under_voice, music_after = tone(220, 0.2, 0.8), tone(220, 1.2, 1.8), tone(220, 2.6, 3.2)
+    assert music_under_voice < music_alone * 0.6  # music dips under the voice
+    assert music_after > music_alone * 0.7  # and comes back once the voice ends
+    assert exporter.leaks(str(tmp_path / "out.mp4"), ["PROMPT", "Lavf"]) == []

@@ -92,6 +92,8 @@ function Editor({ p, live, onError, goVideo }: Props & { p: Project }) {
               <input value={e.subs[sid] ?? ''} placeholder="ซับไตเติล (ว่างไว้ = ไม่มี)"
                 onChange={ev => setE({ ...e, subs: { ...e.subs, [sid]: ev.target.value } })} onBlur={() => save(e)} />
               {!e.subs[sid] && <button className="link" onClick={() => save({ ...e, subs: { ...e.subs, [sid]: s.description } })}>ใช้คำบรรยายช็อต</button>}
+              {!e.subs[sid] && !!s.lines?.some(l => l.take && l.text) && <button className="link" onClick={() =>
+                save({ ...e, subs: { ...e.subs, [sid]: s.lines!.filter(l => l.take && l.text).map(l => l.text).join(' ') } })}>ใช้บทพูด</button>}
             </div>
           )
         })}

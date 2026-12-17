@@ -1,10 +1,10 @@
 """Build argv for the MLX command-line engines (flags checked against --help, Dec 2026)."""
 import sys
 
-from . import exporter, planner
+from . import exporter, planner, voice
 from .validate import check_frames, check_size
 
-ENGINES = ("zimage", "flux2", "flux3", "ltx", "extend", "plan", "export")
+ENGINES = ("zimage", "flux2", "flux3", "ltx", "extend", "plan", "export", "tts")
 EDIT_ENGINES = {"flux3": "แม่นยำ (FLUX 3)", "flux2": "เร็ว (FLUX.2)"}
 
 
@@ -14,6 +14,8 @@ def build(job: dict, cfg: dict) -> list[str]:
         return [sys.executable, planner.__file__, job["input"], job["output"]]
     if e == "export":
         return [sys.executable, exporter.__file__, job["input"]]
+    if e == "tts":  # VoxCPM2 in its own venv (mlx-audio); the worker reads the line from the input file
+        return [cfg["tts_python"], voice.__file__, job["input"]]
     w, h = int(job["width"]), int(job["height"])
     check_size(w, h)
     seed, prompt, out = str(job["seed"]), job["prompt"], job["output"]
