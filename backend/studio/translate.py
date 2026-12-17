@@ -13,7 +13,8 @@ from typing import Callable
 
 IDENT = "studio-translate"
 SYSTEM = ("Translate the user's Thai scene description for an image generator into one short, concrete English "
-          "sentence. Keep every object, action and place. Reply with the English sentence only.")
+          "sentence. Keep every object, action and place. The Thai word เธอ always means \"she\" (the character), "
+          "never \"you\"; start with \"she\". Reply with the English sentence only.")
 
 
 def has_thai(text: str) -> bool:
@@ -29,7 +30,7 @@ def _http_chat(url: str, body: dict) -> str:
 
 def _clean(text: str) -> str:
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
-    return text.strip().strip('"“”').strip()
+    return text.strip().strip('"“”').strip().rstrip(".").strip()
 
 
 class Translator:

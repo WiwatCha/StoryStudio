@@ -29,7 +29,7 @@ def test_translates_all_texts_with_one_load_and_unloads_after():
         asked.append(body["messages"][-1]["content"])
         return '"<think>x</think> She walks."' if "เดิน" in asked[-1] else "A castle."
     t = Translator(CFG, run=lms, chat=chat)
-    assert t.translate_many(["เธอเดิน", "ปราสาท"]) == {"เธอเดิน": "She walks.", "ปราสาท": "A castle."}
+    assert t.translate_many(["เธอเดิน", "ปราสาท"]) == {"เธอเดิน": "She walks", "ปราสาท": "A castle"}  # prompt adds its own "."
     assert [c[0] for c in lms.calls].count("load") == 1
     assert lms.calls[-1][:2] == ["unload", "studio-translate"]
 
