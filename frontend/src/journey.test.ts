@@ -1,7 +1,7 @@
 // Run: node --test frontend/src/   (Node runs TypeScript directly; nothing to install)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit } from './journey.ts'
+import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit, mergeLines } from './journey.ts'
 
 const ch = (o: object) => ({ hero: null, hero_candidates: [], views: {}, locked: false, description: 'd', ...o })
 const fullViews = { threeq: 'a', side: 'b', full: 'c', back: 'd' }
@@ -92,4 +92,14 @@ test('step bar follows the open story when there is one', () => {
 test('voice line fits its clip', () => {
   assert.deepEqual(lineFit(0.3, 2.0, 4.0), { end: 2.3, over: 0 })
   assert.deepEqual(lineFit(1.0, 3.5, 4.0), { end: 4.5, over: 0.5 })
+})
+
+test('mergeLines keeps text being typed when the server copy changes', () => {
+  const prev = [{ id: 'a', text: 'old', offset: 0.3 }, { id: 'b', text: 'x', offset: 0.3 }]
+  const local = [{ id: 'a', text: 'typing…', offset: 0.3 }, { id: 'b', text: 'x', offset: 0.3 }, { text: 'new line', offset: 0.3 }]
+  const server = [{ id: 'a', text: 'old', offset: 0.3, take: 't.wav' }, { id: 'b', text: 'x', offset: 0.3, take: 'u.wav' },
+    { id: 'c', text: '', offset: 0.3 }]
+  const m = mergeLines(local, server, prev)
+  assert.deepEqual(m.map(x => [x.id, x.text]), [['a', 'typing…'], ['b', 'x'], ['c', 'new line']])
+  assert.equal(m[1].take, 'u.wav')
 })

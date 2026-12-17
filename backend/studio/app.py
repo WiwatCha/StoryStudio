@@ -109,7 +109,9 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             def addl(p):
                 for s in p["shots"]:
                     for ln in s.get("lines", []) if s["id"] == t["shot_id"] else []:
-                        if ln["id"] == t["line_id"] and all(x["path"] != rel for x in ln.get("takes", [])):
+                        if ln["id"] == t["line_id"] and (ln["text"], ln["speaker"]) == (t.get("text", ln["text"]),
+                                                                                    t.get("speaker", ln["speaker"])) \
+                                and all(x["path"] != rel for x in ln.get("takes", [])):  # stale results are dropped
                             ln.setdefault("takes", []).append(take)
                             ln["take"] = ln.get("take") or rel
             store.update("projects", t["project_id"], addl)
@@ -791,6 +793,10 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 raise HTTPException(400, "ผู้พูดต้องเป็นผู้บรรยายหรือตัวละคร")
             if ln.get("lang") not in LANGS:
                 raise HTTPException(400, "ภาษาต้องเป็น ไทย อังกฤษ ญี่ปุ่น หรือจีน")
+            try:
+                float(ln.get("offset") if ln.get("offset") is not None else 0)
+            except (TypeError, ValueError):
+                raise HTTPException(400, "จุดเริ่มของบทต้องเป็นตัวเลข (วินาที)")
 
         def put(pr):
             for s in pr["shots"]:
@@ -819,7 +825,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         who = "ผู้บรรยาย" if ln["speaker"] == "narrator" else character(ln["speaker"])["name"]
         return tts_job(ln["text"], voice_of(p, ln["speaker"]), store.root / "projects" / p["id"] / "shots" / s["id"],
                        f"line_{ln['id']}", seed, f"ช็อต {n} · เสียง{who}",
-                       {"kind": "line", "project_id": p["id"], "shot_id": s["id"], "line_id": ln["id"]})
+                       {"kind": "line", "project_id": p["id"], "shot_id": s["id"], "line_id": ln["id"],
+                        "text": ln["text"], "speaker": ln["speaker"]})
 
     def line_of(s: dict, lid: str) -> dict:
         ln = next((x for x in s.get("lines", []) if x["id"] == lid), None)
@@ -858,7 +865,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             busy = {(j.get("target") or {}).get("line_id") for j in queue.snapshot()["jobs"]
                     if j["status"] in ("queued", "running")}
             return {"jobs": [line_job(p, s, ln, random.randint(1, 99_999)) for s in p["shots"]
-                             for ln in s.get("lines", []) if ln["text"] and not ln.get("take") and ln["id"] not in busy]}
+                             for ln in s.get("lines", []) if ln["text"] and not ln.get("take") and ln["id"] not in busy
+                             and (ln["speaker"] == "narrator" or store.get("characters", ln["speaker"]))]}
 
     # ---------- edit + export ----------
     @app.put("/api/projects/{pid}/edit")

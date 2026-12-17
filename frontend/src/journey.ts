@@ -85,3 +85,24 @@ export function lineFit(offset: number, seconds: number, clip: number) {
   const end = Math.round((offset + seconds) * 100) / 100
   return { end, over: Math.max(0, Math.round((end - clip) * 100) / 100) }
 }
+
+type LineLike = { id?: string; text: string; offset: number; [k: string]: unknown }
+/** New server copy of a shot's lines, keeping what the user is still typing: a line whose local text or start
+ * differs from the last server copy keeps the local values; a line added locally takes the id the server gave it. */
+export function mergeLines<T extends LineLike>(local: T[], server: T[], prev: T[]): T[] {
+  const before = new Map(prev.map(x => [x.id, x]))
+  const fresh = local.filter(x => !x.id)
+  return server.map(sv => {
+    const lo = local.find(x => x.id && x.id === sv.id)
+    if (lo) {
+      const was = before.get(sv.id)
+      const dirty = was && (lo.text !== was.text || lo.offset !== was.offset)
+      return dirty ? { ...sv, text: lo.text, offset: lo.offset } : sv
+    }
+    if (!before.has(sv.id) && fresh.length) {
+      const lo2 = fresh.shift()!
+      return { ...sv, text: lo2.text || sv.text, offset: lo2.offset }
+    }
+    return sv
+  })
+}

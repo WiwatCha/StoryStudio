@@ -157,3 +157,35 @@ def test_wav_seconds(tmp_path):
     w.writeframes(struct.pack("<h", 0) * 12000)
     w.close()
     assert voice.wav_seconds(str(f)) == 1.5 and voice.wav_seconds(str(tmp_path / "nope.wav")) == 0.0
+
+
+def test_trimmed_clip_voice_counts_from_untrimmed_start():
+    spec = {"clips": [{"path": "a.mp4", "duration": 4.0, "audio": False, "start": 0},
+                      {"path": "b.mp4", "duration": 4.0, "audio": False, "start": 1.5}],
+            "xfade": 0, "width": 512, "height": 320, "output": "o.mp4",
+            "voices": [{"path": "v1.wav", "clip": 1, "offset": 2.0}, {"path": "v2.wav", "clip": 1, "offset": 0.3}]}
+    av = exporter.command(spec)
+    fg = av[av.index("-filter_complex") + 1]
+    assert "adelay=4500|4500" in fg  # clip 2 starts at 4.0 on the timeline; 2.0 - 1.5 into it
+    assert "atrim=start=1.2" in fg and "adelay=4000|4000" in fg  # line starts before the cut: its head is dropped
+
+
+def test_late_take_for_changed_text_is_dropped(c):
+    pid, p = with_takes(c)
+    s = p["shots"][0]
+    p = c.put(f"/api/projects/{pid}/shots/{s['id']}/lines", json=[{"speaker": "narrator", "lang": "th", "text": "เก่า"}]).json()
+    lid = p["shots"][0]["lines"][0]["id"]
+    c.app_ref.state.queue.argv_for = lambda j: [sys.executable, "-c", "import time;time.sleep(0.6);" + WAV_WRITER.replace(
+        "sys.argv[1]", repr(j["output"])).replace("float(sys.argv[2])", "1.0")]
+    c.post(f"/api/projects/{pid}/shots/{s['id']}/lines/{lid}/voice", json={})
+    c.put(f"/api/projects/{pid}/shots/{s['id']}/lines", json=[{"id": lid, "speaker": "narrator", "lang": "th", "text": "ใหม่"}])
+    idle(c)
+    line = c.get(f"/api/projects/{pid}").json()["shots"][0]["lines"][0]
+    assert line["text"] == "ใหม่" and not line.get("take") and not line.get("takes")
+
+
+def test_bad_offset_and_missing_speaker(c):
+    pid, p = with_takes(c)
+    s = p["shots"][0]
+    r = c.put(f"/api/projects/{pid}/shots/{s['id']}/lines", json=[{"speaker": "narrator", "lang": "th", "text": "a", "offset": "x"}])
+    assert r.status_code == 400

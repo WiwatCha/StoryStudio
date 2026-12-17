@@ -125,8 +125,12 @@ def command(spec: dict) -> list[str]:
     if voices:  # each line placed where its shot starts on the final timeline, plus its offset
         starts = [a for a, _ in timeline(lens, x)]
         for k, v in enumerate(voices):
-            ms = max(0, round((starts[int(v["clip"])] + float(v.get("offset") or 0)) * 1000))
-            f.append(f"[{first_voice + k}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+            i = int(v["clip"])
+            # the offset counts from the start of the untrimmed clip (as previewed on the voice page)
+            into = float(v.get("offset") or 0) - float(clips[i].get("start") or 0)
+            head = f"atrim=start={round(-into, 3)},asetpts=PTS-STARTPTS," if into < 0 else ""
+            ms = round((starts[i] + max(into, 0)) * 1000)
+            f.append(f"[{first_voice + k}:a]{head}aformat=sample_rates=48000:channel_layouts=stereo,"
                      f"adelay={ms}|{ms}[vo{k}]")
         if len(voices) > 1:
             f.append("".join(f"[vo{k}]" for k in range(len(voices)))

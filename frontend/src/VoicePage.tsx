@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { activeJobs, api, img, waitText, type Character, type Line, type Live, type Meta, type Project, type Shot } from './api'
 import ProjectSide, { NewProject, pickCurrent, useProjects } from './ProjectSide'
-import { duration, lineFit, moveItem } from './journey'
+import { duration, lineFit, mergeLines, moveItem } from './journey'
 
 type Props = {
   live: Live | null; meta: Meta; onError: (e: unknown) => void; sel: string | null; setSel: (id: string) => void
@@ -71,7 +71,7 @@ function Voices({ p, live, meta, onError, goVideo, goEdit }: Props & { p: Projec
           busy={ttsJobs.some(j => j.target?.kind === 'voice_preview' && j.target?.character_id === c.id)} />)}
       </div>
 
-      {p.shots.map((s, i) => <ShotLines key={s.id} p={p} s={s} i={i} meta={meta} chars={used} onError={onError} jobsOf={lineJobs} />)}
+      {p.shots.map((s, i) => <ShotLines key={s.id} p={p} s={s} i={i} chars={used} onError={onError} jobsOf={lineJobs} />)}
     </div>
   )
 }
@@ -122,7 +122,7 @@ function CharVoice({ c, meta, onError, busy }: { c: Character; meta: Meta; onErr
         ? <VoiceDesign value={v.instruct ?? ''} presets={meta.voice_presets ?? {}}
             onSave={x => api('PUT', `/api/characters/${c.id}/voice`, { mode: 'design', instruct: x }).catch(onError)} />
         : <div className="row wrap">
-            {v.ref ? <audio controls preload="none" src={img(v.ref)} /> : <span className="muted">ยังไม่มีคลิปต้นแบบ</span>}
+            {v.ref ? <><span className="muted">คลิปต้นแบบ</span><audio controls preload="none" src={img(v.ref)} /></> : <span className="muted">ยังไม่มีคลิปต้นแบบ</span>}
             <label className="ghost file">{v.ref ? 'เปลี่ยนคลิป' : 'เลือกคลิปเสียง'}<input type="file" accept="audio/*" hidden
               onChange={e => e.target.files?.[0] && upload(e.target.files[0])} /></label>
             <span className="muted">คลิปเสียงพูดชัดๆ ของตัวละคร ยาว 10–30 วินาที ไม่มีเพลงหรือเสียงอื่นปน ใช้เฉพาะเสียงที่คุณมีสิทธิ์ใช้</span>
@@ -136,19 +136,23 @@ function CharVoice({ c, meta, onError, busy }: { c: Character; meta: Meta; onErr
 function Preview({ path, busy, make, disabled }: { path?: string | null; busy: boolean; make: () => void; disabled?: boolean }) {
   return (
     <div className="row">
-      {path && !busy && <audio controls preload="none" src={img(path)} />}
+      {path && !busy && <><span className="muted">ตัวอย่าง</span><audio controls preload="none" src={img(path)} /></>}
       <button className="ghost" disabled={busy || disabled} onClick={make}>{busy ? 'กำลังสร้างตัวอย่าง…' : path ? 'สร้างตัวอย่างใหม่' : 'ฟังตัวอย่าง'}</button>
     </div>
   )
 }
 
-function ShotLines({ p, s, i, meta, chars, onError, jobsOf }: {
-  p: Project; s: Shot; i: number; meta: Meta; chars: Character[]; onError: (e: unknown) => void
+function ShotLines({ p, s, i, chars, onError, jobsOf }: {
+  p: Project; s: Shot; i: number; chars: Character[]; onError: (e: unknown) => void
   jobsOf: (lid?: string) => ReturnType<typeof activeJobs>
 }) {
   const [lines, setLines] = useState<Line[]>(s.lines ?? [])
+  const [server, setServer] = useState<Line[]>(s.lines ?? [])
   const key = JSON.stringify(s.lines ?? [])
-  useEffect(() => setLines(s.lines ?? []), [key])  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {  // keep text that is still being typed when a take lands or a new line gets its id
+    setLines(local => mergeLines(local, s.lines ?? [], server))
+    setServer(s.lines ?? [])
+  }, [key])  // eslint-disable-line react-hooks/exhaustive-deps
   const save = (ls: Line[]) => {
     setLines(ls)
     api('PUT', `/api/projects/${p.id}/shots/${s.id}/lines`, ls.map(({ takes: _t, take: _k, ...x }) => x)).catch(onError)
@@ -174,9 +178,6 @@ function ShotLines({ p, s, i, meta, chars, onError, jobsOf }: {
                     <option value="narrator">🎙️ ผู้บรรยาย</option>
                     {chars.map(c => <option key={c.id} value={c.id}>🗣️ {c.name}</option>)}
                   </select>
-                  <select value={ln.lang} onChange={e => save(lines.map((x, j) => j === k ? { ...x, lang: e.target.value } : x))}>
-                    {Object.entries(meta.langs ?? {}).map(([c, v]) => <option key={c} value={c}>{v}</option>)}
-                  </select>
                   <label className="inline">เริ่มที่ <input className="num" type="number" step={0.1} min={0} value={ln.offset}
                     onChange={e => edit(k, { offset: Number(e.target.value) })} onBlur={() => save(lines)} /> วิ</label>
                   <span className="card-tools">
@@ -185,7 +186,7 @@ function ShotLines({ p, s, i, meta, chars, onError, jobsOf }: {
                     <button className="danger" onClick={() => save(lines.filter((_, j) => j !== k))}>ลบ</button>
                   </span>
                 </div>
-                <textarea rows={2} value={ln.text} placeholder={`บทของ${speaker(ln.speaker)}`}
+                <textarea rows={2} value={ln.text} placeholder={`บทของ${speaker(ln.speaker)} พิมพ์ภาษาไทย อังกฤษ ญี่ปุ่น หรือจีน (โมเดลดูภาษาจากข้อความเอง)`}
                   onChange={e => edit(k, { text: e.target.value })} onBlur={() => save(lines)} />
                 <div className="row wrap">
                   <button className="ghost" disabled={!ln.id || !ln.text || jobs.length > 0} onClick={() =>
