@@ -29,3 +29,4 @@ def test_flux3_is_the_default_edit_engine(tmp_path):
     assert cfg["flux3_bin"].endswith("zimg-env/bin/mflux-generate-flux3-edit")
     assert cfg["flux3_model"].endswith("models-bakeoff/flux3-klein-q8")
     assert cfg["edit_engine"] == "flux3"
+    assert cfg["flux3_float16"] is True  # M1: ~26% faster, same image (measured 2026-12-17)

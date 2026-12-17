@@ -16,7 +16,7 @@ def defaults() -> dict:
         "flux2_model": str(D / "FLUX2-Klein-4B"),
         "flux3_bin": str(mf / "mflux-generate-flux3-edit"),
         "flux3_model": str(D / "models-bakeoff" / "flux3-klein-q8"),
-        "flux3_float16": False,
+        "flux3_float16": True,  # M1 GPUs lack bf16: 435s -> 324s per keyframe, image unchanged
         "edit_engine": "flux3",
         "ltx_model": str(D / "MLX-VIDEO" / "ltx-2.3-mlx-q4"),
         "data_dir": str(APP / "studio_data"),
