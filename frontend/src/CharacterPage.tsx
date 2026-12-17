@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { api, img, pendingFor, useEngine, type Character, type Live, type Meta } from './api'
+import { activeJobs, api, img, pendingFor, useEngine, waitText, type Character, type Live, type Meta } from './api'
 import { EnginePicker } from './EnginePicker'
+import { charNextStep, charStatus } from './journey'
 
 const THAI = /[\u0e00-\u0e7f]/
 const VIEW_ORDER = ['threeq', 'side', 'full', 'back']
 
-export default function CharacterPage({ live, meta, onError }: { live: Live | null; meta: Meta; onError: (e: unknown) => void }) {
+export default function CharacterPage({ live, meta, onError, goBoard }: { live: Live | null; meta: Meta; onError: (e: unknown) => void; goBoard: () => void }) {
   const [list, setList] = useState<Character[]>([])
   const [sel, setSel] = useState<string | 'new' | null>(null)
   const rev = live?.rev
@@ -21,18 +22,37 @@ export default function CharacterPage({ live, meta, onError }: { live: Live | nu
   return (
     <div className="split">
       <aside className="side">
-        {list.map(c => (
-          <button key={c.id} className={'item' + (c.id === sel ? ' on' : '')} onClick={() => setSel(c.id)}>
-            {c.hero ? <img src={img(c.hero)} alt="" /> : <span className="ph">👤</span>}
-            <span>{c.name}{c.locked && ' 🔒'}</span>
-          </button>
-        ))}
+        {list.map(c => {
+          const st = charStatus(c, pendingFor(live?.queue, j => j.target?.character_id === c.id))
+          return (
+            <button key={c.id} className={'item' + (c.id === sel ? ' on' : '')} onClick={() => setSel(c.id)}>
+              {c.hero ? <img src={img(c.hero)} alt="" /> : <span className="ph">👤</span>}
+              <span className="item-text">{c.name}<span className={'chip ' + st.key}>{st.label}</span></span>
+            </button>
+          )
+        })}
         <button className={'item add' + (sel === 'new' ? ' on' : '')} onClick={() => setSel('new')}>＋ ตัวละครใหม่</button>
       </aside>
       <section className="main">
+        {sel === 'new' && !list.length && <Welcome />}
         {sel === 'new' && <NewCharacter meta={meta} onError={onError} onCreated={c => { setList(l => [...l, c]); setSel(c.id) }} />}
-        {current && <CharacterDetail c={current} live={live} meta={meta} onError={onError} />}
+        {current && <CharacterDetail c={current} live={live} meta={meta} onError={onError} goBoard={goBoard} />}
       </section>
+    </div>
+  )
+}
+
+function Welcome() {
+  return (
+    <div className="card welcome">
+      <h2>ยินดีต้อนรับสู่ Story Studio 👋</h2>
+      <p>ทำภาพเล่าเรื่องที่ตัวละครหน้าตาเหมือนเดิมทุกช็อต ใน 3 ขั้น</p>
+      <ol>
+        <li><b>ตัวละคร</b> บรรยายหน้าตาหรือใส่รูป แล้วเลือกหน้าและชุดต้นแบบ 4 มุม</li>
+        <li><b>สตอรีบอร์ด</b> เขียนแต่ละช็อตเป็นภาษาไทยธรรมดา แอปวาดให้และคุมหน้าตัวละครให้เหมือนเดิม</li>
+        <li><b>วิดีโอ</b> ทำภาพนิ่งให้ขยับ (เร็วๆ นี้)</li>
+      </ol>
+      <p className="muted">เริ่มจากสร้างตัวละครตัวแรกด้านล่าง ทุกอย่างทำงานในเครื่องนี้ ไม่ส่งขึ้นอินเทอร์เน็ต</p>
     </div>
   )
 }
@@ -87,7 +107,7 @@ function NewCharacter({ meta, onCreated, onError }: { meta: Meta; onCreated: (c:
   )
 }
 
-function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live | null; meta: Meta; onError: (e: unknown) => void }) {
+function CharacterDetail({ c, live, meta, onError, goBoard }: { c: Character; live: Live | null; meta: Meta; onError: (e: unknown) => void; goBoard: () => void }) {
   const [count, setCount] = useState(4)
   const [seed, setSeed] = useState('')
   const [engine, setEngine] = useEngine(meta)
@@ -106,7 +126,7 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
   }
   const s = seed ? Number(seed) : undefined
 
-  let main: { label: string; run: () => void; disabled?: boolean } | null = null
+  let main: { label: string; run: () => void; disabled?: boolean } | null = { label: 'ไปสตอรีบอร์ด →', run: goBoard }
   if (!c.locked) {
     if (!c.hero && c.hero_candidates.length && !heroPending) main = { label: 'แตะเลือกหน้าที่ชอบด้านล่าง', disabled: true, run: () => {} }
     else if (!c.hero) main = { label: heroPending ? 'กำลังสร้างหน้าตัวละคร…' : 'สร้างหน้าตัวละคร', disabled: !!heroPending || !c.description, run: () => call('POST', `/api/characters/${c.id}/hero`, { count, seed: s }) }
@@ -121,6 +141,7 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
         {main && <button className="primary" disabled={main.disabled || sending} onClick={main.run}>{main.label}</button>}
       </div>
       {c.description && <p className="muted">{c.description}</p>}
+      <div className={'next' + (heroPending || sheetPending ? ' busy' : '')}>👉 {charNextStep(c, heroPending, sheetPending)}</div>
 
       <h3>1. หน้าตัวละคร {!c.locked && c.hero_candidates.length > 1 && <small>แตะเพื่อเลือกภาพที่ชอบ</small>}</h3>
       <div className="grid">
@@ -128,7 +149,8 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
           <Thumb key={p} src={p} on={p === c.hero} onZoom={setZoom}
             onPick={c.locked ? undefined : () => call('PUT', `/api/characters/${c.id}/hero`, { path: p })} />
         ))}
-        {Array.from({ length: heroPending }).map((_, i) => <div key={i} className="thumb wait">กำลังสร้าง…</div>)}
+        {activeJobs(live?.queue, j => j.target?.character_id === c.id && j.target?.kind === 'hero')
+          .map(j => <div key={j.id} className="thumb wait">{waitText(j)}</div>)}
         {!c.locked && c.description && c.hero_candidates.length > 0 && !heroPending &&
           <button className="ghost" onClick={() => call('POST', `/api/characters/${c.id}/hero`, { count, seed: s })}>สุ่มหน้าเพิ่ม</button>}
       </div>
@@ -138,7 +160,7 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
         <div className="grid sheet">
           {VIEW_ORDER.map(v => (
             <div key={v} className="view">
-              {c.views[v] ? <Thumb src={c.views[v]} onZoom={setZoom} /> : <div className="thumb wait">{pending('view', v) ? 'กำลังสร้าง…' : 'ยังไม่มี'}</div>}
+              {c.views[v] ? <Thumb src={c.views[v]} onZoom={setZoom} /> : <div className="thumb wait">{(() => { const j = activeJobs(live?.queue, x => x.target?.character_id === c.id && x.target?.view === v)[0]; return j ? waitText(j) : 'ยังไม่มี' })()}</div>}
               <div className="row"><span>{meta.views[v]}</span>
                 {!c.locked && c.views[v] && !pending('view', v) &&
                   <button className="link" onClick={() => call('POST', `/api/characters/${c.id}/views/${v}/reroll`, { engine })}>สุ่มใหม่</button>}

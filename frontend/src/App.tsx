@@ -1,30 +1,66 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, useLive, type Meta } from './api'
+import { api, useLive, type Character, type Meta, type Project } from './api'
 import CharacterPage from './CharacterPage'
 import StoryboardPage from './StoryboardPage'
 import QueueBar from './QueueBar'
+import { journeyStep } from './journey'
+
+export type Tab = 'char' | 'board'
+type Toast = { id: number; text: string }
+
+const STEPS: { n: number; tab?: Tab; label: string }[] = [
+  { n: 1, tab: 'char', label: 'ตัวละคร' },
+  { n: 2, tab: 'board', label: 'สตอรีบอร์ด' },
+  { n: 3, label: 'วิดีโอ' },
+]
 
 export default function App() {
-  const [tab, setTab] = useState<'char' | 'board'>('char')
+  const [tab, setTab] = useState<Tab>('char')
   const [meta, setMeta] = useState<Meta | null>(null)
-  const [err, setErr] = useState('')
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const [step, setStep] = useState(1)
   const live = useLive()
-  const onError = useCallback((e: unknown) => setErr(e instanceof Error ? e.message : String(e)), [])
+  const rev = live?.rev
+  const onError = useCallback((e: unknown) => {
+    const text = e instanceof Error ? e.message : String(e)
+    const id = Date.now() + Math.random()
+    setToasts(t => [...t.filter(x => x.text !== text), { id, text }])
+    setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 8000)
+  }, [])
   useEffect(() => { api<Meta>('GET', '/api/meta').then(setMeta).catch(onError) }, [onError])
+  useEffect(() => {
+    Promise.all([api<Character[]>('GET', '/api/characters'), api<Project[]>('GET', '/api/projects')])
+      .then(([c, p]) => setStep(journeyStep(c, p))).catch(() => {})
+  }, [rev])
 
   return (
     <div className="app">
       <header>
         <b className="logo">Story Studio</b>
-        <nav>
-          <button className={tab === 'char' ? 'on' : ''} onClick={() => setTab('char')}>👤 ตัวละคร</button>
-          <button className={tab === 'board' ? 'on' : ''} onClick={() => setTab('board')}>🖼 สตอรีบอร์ด</button>
+        <nav className="steps" aria-label="ขั้นตอน">
+          {STEPS.map((s, i) => (
+            <span key={s.n} className="step-wrap">
+              {i > 0 && <span className="step-arrow">›</span>}
+              <button className={'step' + (s.tab === tab ? ' on' : '') + (step > s.n ? ' done' : '')}
+                disabled={!s.tab} onClick={() => s.tab && setTab(s.tab)}
+                title={s.tab ? undefined : 'กำลังพัฒนา'}>
+                <span className="num">{step > s.n ? '✓' : s.n}</span>{s.label}
+                {!s.tab && <small>เร็วๆ นี้</small>}
+              </button>
+            </span>
+          ))}
         </nav>
       </header>
-      {err && <div className="error" onClick={() => setErr('')}>{err} <small>(แตะเพื่อปิด)</small></div>}
       {meta && (tab === 'char'
-        ? <CharacterPage live={live} meta={meta} onError={onError} />
-        : <StoryboardPage live={live} meta={meta} onError={onError} />)}
+        ? <CharacterPage live={live} meta={meta} onError={onError} goBoard={() => setTab('board')} />
+        : <StoryboardPage live={live} meta={meta} onError={onError} goChars={() => setTab('char')} />)}
+      <div className="toasts" role="status">
+        {toasts.map(t => (
+          <div key={t.id} className="toast" onClick={() => setToasts(x => x.filter(y => y.id !== t.id))}>
+            ⚠️ {t.text}
+          </div>
+        ))}
+      </div>
       <QueueBar live={live} onError={onError} />
     </div>
   )
