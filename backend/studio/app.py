@@ -135,13 +135,15 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         elif t.get("kind") == "shot":
             p0 = store.get("projects", t["project_id"])
             s0 = next((s for s in p0["shots"] if s["id"] == t["shot_id"]), None) if p0 else None
-            v = face_of(s0, job["output"]) if s0 else None
+            v, fref = face_of(p0, s0, job["output"]) if s0 else (False, None)
 
             def adds(p):
                 for s in p["shots"]:
                     if s["id"] == t["shot_id"] and rel not in s["candidates"]:
                         s["candidates"].append(rel)
                         if v is not False:
+                            if s.get("faces_ref") != fref:  # scores against an older reference are dropped
+                                s["faces"], s["faces_ref"] = {}, fref
                             s.setdefault("faces", {})[rel] = v
             store.update("projects", t["project_id"], adds)
 
@@ -154,20 +156,23 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         from . import face
         return lambda path, refs: face.score(path, refs, d)
 
-    def face_of(s: dict, path: str):
-        """Face score of one storyboard image, or False when this shot is not scored (anime, no models)."""
+    def face_refs(p: dict, s: dict) -> list[str] | None:
+        """The images a shot's faces are compared with, or None when the shot is not scored (anime, no models)."""
         c = store.get("characters", s.get("character_id") or "")
-        sc = scorer()
-        if not c or c.get("style") != "real" or not sc:
-            return False
-        refs = [store.abs(x) for x in (c.get("hero"), (c.get("views") or {}).get("threeq")) if x]
-        refs = [r for r in refs if Path(r).exists()]
-        if not refs:
-            return False
-        try:
-            return sc(path, refs)
-        except Exception:  # a broken image or model never stops the storyboard
+        if not c or c.get("style") != "real" or p.get("style") != "real" or not scorer():
             return None
+        refs = [x for x in (c.get("hero"), (c.get("views") or {}).get("threeq")) if x and Path(store.abs(x)).exists()]
+        return refs or None
+
+    def face_of(p: dict, s: dict, path: str):
+        """(score, references) of one storyboard image; score False when the shot is not scored."""
+        refs = face_refs(p, s)
+        if not refs:
+            return False, None
+        try:
+            return scorer()(path, [store.abs(r) for r in refs]), refs
+        except Exception:  # a broken image or model never stops the storyboard
+            return None, refs
 
     def look(c: dict) -> str:
         """The character text every prompt starts with (identity once locked)."""
@@ -514,7 +519,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 desc = (s.get("description") or "").strip()
                 extra = (s.get("extra") or "").strip()
                 en = {**(prev.get("en") or {}), **(s.get("en") or {})}  # the client may send edited English
-                keep = {k: v for k, v in prev.items() if k in ("takes", "take", "motion", "camera", "duration", "lines", "faces")}
+                keep = {k: v for k, v in prev.items() if k in ("takes", "take", "motion", "camera", "duration", "lines")
+                        or (k in ("faces", "faces_ref") and prev.get("character_id") == s["character_id"])}
                 keep.update({k: s[k] for k in ("motion", "camera", "duration") if k in s})
                 en = {k: v.strip() for k, v in en.items()
                       if k in (desc, extra, keep.get("motion")) and (v or "").strip()}
@@ -845,14 +851,21 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
     def rescore_faces(pid: str):
         """Score storyboard images made before the scorer existed (or before its models were installed)."""
         p = project(pid)
-        todo = {(s["id"], rel): face_of(s, store.abs(rel)) for s in p["shots"] for rel in s["candidates"]
-                if rel not in (s.get("faces") or {})}
+        todo = {}
+        for s in p["shots"]:
+            refs = face_refs(p, s)
+            old = s.get("faces") if s.get("faces_ref") == refs else {}
+            for rel in s["candidates"]:
+                if refs and rel not in (old or {}):
+                    todo[(s["id"], rel)] = face_of(p, s, store.abs(rel))
 
         def put(p):
             for s in p["shots"]:
                 for rel in s["candidates"]:
-                    v = todo.get((s["id"], rel), False)
+                    v, refs = todo.get((s["id"], rel), (False, None))
                     if v is not False:
+                        if s.get("faces_ref") != refs:
+                            s["faces"], s["faces_ref"] = {}, refs
                         s.setdefault("faces", {})[rel] = v
         return store.update("projects", pid, put)
 

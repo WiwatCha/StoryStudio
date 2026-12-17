@@ -63,7 +63,7 @@ def test_real_models_same_face_scores_higher_than_noise(tmp_path):
     import cv2
     import numpy as np
     from studio import face
-    assert face.score(str(tmp_path / "missing.png"), [], str(FACE_DIR)) is None
+    assert face.score(str(tmp_path / "missing.png"), [], str(FACE_DIR)) is False  # nothing to compare with
     noise = tmp_path / "noise.png"
     cv2.imwrite(str(noise), (np.random.default_rng(1).random((256, 256, 3)) * 255).astype("uint8"))
     assert face.faces(str(noise), str(FACE_DIR)) == []
@@ -73,3 +73,44 @@ def test_shot_edits_keep_face_scores(client):
     pid, s = shots(client, "real")
     p = client.put(f"/api/projects/{pid}/shots", json=[{**s, "description": "ยิ้มกว้าง"}]).json()
     assert p["shots"][0]["faces"] == s["faces"]
+
+
+def test_realistic_character_in_anime_project_not_scored(client):
+    cid = make_locked_character(client)
+    pid = client.post("/api/projects", json={"name": "x", "style": "anime"}).json()["id"]
+    client.put(f"/api/projects/{pid}/shots", json=[{"character_id": cid, "size": "close", "description": "ยิ้ม",
+                                                    "lighting": "soft_day", "extra": ""}])
+    client.post(f"/api/projects/{pid}/generate", json={"count": 1})
+    idle(client)
+    assert not client.get(f"/api/projects/{pid}").json()["shots"][0].get("faces")
+
+
+def test_scores_redone_when_character_reference_changes(client):
+    pid, s = shots(client, "real")
+    assert s["faces_ref"]
+    client.app.state.store.update("projects", pid, lambda p: p["shots"][0].update(faces_ref=["old.png"]))
+    p = client.post(f"/api/projects/{pid}/faces").json()
+    assert p["shots"][0]["faces_ref"] == s["faces_ref"] and set(p["shots"][0]["faces"]) == set(s["candidates"])
+
+
+def test_switching_shot_character_drops_scores(client):
+    pid, s = shots(client, "real")
+    other = make_locked_character(client)
+    p = client.put(f"/api/projects/{pid}/shots", json=[{**s, "character_id": other}]).json()
+    assert not p["shots"][0].get("faces")
+
+
+@pytest.mark.skipif(not FACE_DIR.exists(), reason="face models not on this machine")
+def test_reference_faces_cached_and_threads_safe(tmp_path, monkeypatch):
+    import threading
+    from studio import face
+    calls = []
+    real = face.faces
+    monkeypatch.setattr(face, "faces", lambda p, d: calls.append(p) or real(p, d))
+    img = tmp_path / "blank.png"
+    import cv2, numpy as np
+    cv2.imwrite(str(img), np.zeros((64, 64, 3), "uint8"))
+    for _ in range(3):
+        assert face.score(str(img), [str(img)], str(FACE_DIR)) is False  # no reference face: not scored
+    assert calls.count(str(img)) == 1  # the reference is read once; without a reference face the shot is skipped
+    assert isinstance(face.LOCK, type(threading.Lock()))

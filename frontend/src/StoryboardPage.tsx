@@ -72,7 +72,7 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
     if (p.style !== 'real' || scored.current === p.id) return
     if (p.shots.some(s => s.candidates.some(c => !(c in (s.faces ?? {}))))) {
       scored.current = p.id
-      api('POST', `/api/projects/${p.id}/faces`).catch(() => {})
+      api('POST', `/api/projects/${p.id}/faces`).catch(e => console.warn('face scores', e))
     }
   }, [p])
 
