@@ -91,7 +91,7 @@ function VoiceDesign({ value, presets, onSave }: { value: string; presets: Recor
 }
 
 function NarratorCard({ p, meta, onError, busy }: { p: Project; meta: Meta; onError: (e: unknown) => void; busy: boolean }) {
-  const n = p.narrator ?? { instruct: '' }
+  const n = { instruct: Object.values(meta.voice_presets ?? {})[0] ?? '', ...p.narrator }  // older stories have none saved
   return (
     <div className="card voice-card">
       <div className="row"><b>🎙️ ผู้บรรยาย</b><span className="muted">เสียงเล่าเรื่องของเรื่องนี้</span></div>

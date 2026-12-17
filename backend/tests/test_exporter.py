@@ -123,12 +123,14 @@ def test_render_with_voice_ducks_music(tmp_path):
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(tmp_path / "out.mp4"), "-f", "s16le", "-ac", "1",
                           "-ar", "8000", "-"], capture_output=True).stdout
     import array
+    import cmath
     a = array.array("h", raw)
 
-    def level(t0, t1):
+    def tone(freq, t0, t1):  # strength of one frequency in a window (single DFT bin)
         seg = a[int(t0 * 8000):int(t1 * 8000)]
-        return (sum(x * x for x in seg) / len(seg)) ** 0.5
-    loud_voice = level(1.2, 1.8)
-    music_only = level(3.0, 3.6)
-    assert loud_voice > music_only * 1.2  # the voice is audible on top
+        return abs(sum(x * cmath.exp(-2j * cmath.pi * freq * n / 8000) for n, x in enumerate(seg))) / len(seg)
+    assert tone(1000, 1.2, 1.8) > 500  # the voice is there
+    music_alone, music_under_voice, music_after = tone(220, 0.2, 0.8), tone(220, 1.2, 1.8), tone(220, 2.6, 3.2)
+    assert music_under_voice < music_alone * 0.6  # music dips under the voice
+    assert music_after > music_alone * 0.7  # and comes back once the voice ends
     assert exporter.leaks(str(tmp_path / "out.mp4"), ["PROMPT", "Lavf"]) == []

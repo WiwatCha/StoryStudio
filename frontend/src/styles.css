@@ -192,7 +192,7 @@ button.insert:hover { background: var(--soft); color: var(--ink); }
 .chip.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
 .line { border-top: 1px dashed var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .line .row select { width: auto; }
-label.inline { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+label.inline, .video-form label.inline { display: flex; flex-direction: row; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
 label.inline .num { width: 64px; }
 .warn-text { color: var(--warnink); background: var(--warnbg); border-radius: 8px; padding: 2px 8px; font-size: 13px; }
 .atake { display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 10px; }

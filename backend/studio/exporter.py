@@ -140,7 +140,8 @@ def command(spec: dict) -> list[str]:
         f.append(f"[{m}:a]atrim=0:{round(total, 3)},asetpts=PTS-STARTPTS,aformat=sample_rates=48000:"
                  f"channel_layouts=stereo,volume={vol},afade=t=out:st={round(fade, 3)}:d=1.5[mu]")
         if voices:  # music dips under the voice (sidechain), then comes back
-            f.append("[vo]asplit=2[vmix][vkey]")
+            f.append("[vo]asplit=2[vmix][vk0]")
+            f.append("[vk0]apad[vkey]")  # the key must outlast the music, or the music stops when the last line ends
             f.append("[mu][vkey]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=500[md]")
             f.append("[aj][md][vmix]amix=inputs=3:duration=first:normalize=0[af]")
         else:
