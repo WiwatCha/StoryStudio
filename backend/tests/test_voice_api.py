@@ -189,3 +189,114 @@ def test_bad_offset_and_missing_speaker(c):
     s = p["shots"][0]
     r = c.put(f"/api/projects/{pid}/shots/{s['id']}/lines", json=[{"speaker": "narrator", "lang": "th", "text": "a", "offset": "x"}])
     assert r.status_code == 400
+
+
+# ---------- engine choice: VoxCPM2 (default) or Higgs ----------
+def higgs_app(tmp_path, installed=True):
+    hm = tmp_path / "higgs"
+    if installed:
+        hm.mkdir()
+    return create_app({"data_dir": str(tmp_path / "data"), "higgs_model": str(hm)}, argv_for=argv,
+                      translator=FakeTranslator())
+
+
+@pytest.fixture
+def h(tmp_path):
+    with TestClient(higgs_app(tmp_path)) as cl:
+        cl.app_ref = cl.app
+        yield cl
+
+
+def one_line(c, **kw):
+    pid, p = with_takes(c)
+    s = p["shots"][0]
+    p = c.put(f"/api/projects/{pid}/shots/{s['id']}/lines",
+              json=[{"speaker": "narrator", "lang": "th", "text": "วันหนึ่ง", **kw}]).json()
+    return pid, s["id"], p["shots"][0]["lines"][0]
+
+
+def test_meta_lists_engines_and_project_defaults_to_voxcpm(h, tmp_path):
+    m = h.get("/api/meta").json()
+    assert m["tts_engines"]["voxcpm"]["installed"] is True and m["tts_engines"]["higgs"]["installed"] is True
+    assert "anger" in m["higgs_emotions"] and len(m["higgs_emotions"]) == 21
+    p = h.post("/api/projects", json={"name": "x", "style": "real"}).json()
+    assert p["voice_engine"] == "voxcpm"
+
+
+def test_higgs_greyed_out_when_missing(tmp_path):
+    with TestClient(higgs_app(tmp_path, installed=False)) as cl:
+        assert cl.get("/api/meta").json()["tts_engines"]["higgs"]["installed"] is False
+        p = cl.post("/api/projects", json={"name": "x", "style": "real"}).json()
+        assert cl.put(f"/api/projects/{p['id']}/voice_engine", json={"engine": "higgs"}).status_code == 400
+
+
+def test_line_override_emotion_and_narrator_preview_as_reference(h):
+    pid, sid, ln = one_line(h, engine="higgs", emotion="sadness")
+    assert ln["engine"] == "higgs" and ln["emotion"] == "sadness"
+    r = h.post(f"/api/projects/{pid}/shots/{sid}/lines/{ln['id']}/voice", json={})
+    assert r.status_code == 400 and "ตัวอย่าง" in r.json()["detail"]  # Higgs clones the narrator's sample
+    h.post(f"/api/projects/{pid}/narrator/preview", json={"lang": "th"})
+    idle(h)
+    job = h.post(f"/api/projects/{pid}/shots/{sid}/lines/{ln['id']}/voice", json={}).json()["jobs"][0]
+    req = json.loads(open(job["input"]).read())
+    assert req["engine"] == "higgs" and req["model"].endswith("higgs")
+    assert req["text"] == "<|emotion:sadness|>วันหนึ่ง" and req["ref_audio"].endswith(".wav") and req["ref_text"]
+    idle(h)
+    line = h.get(f"/api/projects/{pid}").json()["shots"][0]["lines"][0]
+    assert line["takes"][0]["engine"] == "higgs"
+    assert h.put(f"/api/projects/{pid}/shots/{sid}/lines",
+                 json=[{"speaker": "narrator", "lang": "th", "text": "x", "emotion": "joy"}]).status_code == 400
+
+
+def test_project_engine_applies_to_lines_without_override(h):
+    pid, sid, ln = one_line(h)
+    h.post(f"/api/projects/{pid}/narrator/preview", json={})
+    idle(h)
+    assert h.put(f"/api/projects/{pid}/voice_engine", json={"engine": "higgs"}).json()["voice_engine"] == "higgs"
+    job = h.post(f"/api/projects/{pid}/shots/{sid}/lines/{ln['id']}/voice", json={}).json()["jobs"][0]
+    assert json.loads(open(job["input"]).read())["engine"] == "higgs"
+    pid2, sid2, ln2 = pid, sid, h.put(f"/api/projects/{pid}/shots/{sid}/lines", json=[
+        {"id": ln["id"], "speaker": "narrator", "lang": "th", "text": "วันหนึ่ง", "engine": "voxcpm"}]).json()
+    job = h.post(f"/api/projects/{pid}/shots/{sid}/lines/{ln['id']}/voice", json={}).json()["jobs"][0]
+    req = json.loads(open(job["input"]).read())
+    assert req["engine"] == "voxcpm" and "instruct" in req and "ref_text" not in req
+
+
+def test_higgs_clone_uses_cached_transcript_or_asks_worker(h):
+    pid, p = with_takes(h)
+    cid = p["shots"][0]["character_id"]
+    ch = h.post(f"/api/characters/{cid}/voice/ref", files={"file": ("nova.wav", b"RIFF....", "audio/wav")}).json()
+    s = p["shots"][0]
+    p = h.put(f"/api/projects/{pid}/shots/{s['id']}/lines",
+              json=[{"speaker": cid, "lang": "en", "text": "Hi", "engine": "higgs"}]).json()
+    lid = p["shots"][0]["lines"][0]["id"]
+    req = json.loads(open(h.post(f"/api/projects/{pid}/shots/{s['id']}/lines/{lid}/voice", json={})
+                          .json()["jobs"][0]["input"]).read())
+    assert req["ref_audio"].endswith(".wav") and "ref_text" not in req and req["transcript_cache"].endswith(".txt")
+    idle(h)
+    open(req["transcript_cache"], "w").write("Hello, I'm NOVA.")
+    req = json.loads(open(h.post(f"/api/projects/{pid}/shots/{s['id']}/lines/{lid}/voice", json={})
+                          .json()["jobs"][0]["input"]).read())
+    assert req["ref_text"] == "Hello, I'm NOVA."
+
+
+def test_export_writes_higgs_credit_when_used(h):
+    pid, sid, ln = one_line(h, engine="higgs")
+    h.post(f"/api/projects/{pid}/narrator/preview", json={})
+    idle(h)
+    h.post(f"/api/projects/{pid}/shots/{sid}/lines/{ln['id']}/voice", json={})
+    idle(h)
+    h.app_ref.state.queue.argv_for = lambda j: [sys.executable, FAKE, "--out", j["output"]]
+    spec = json.loads(open(h.post(f"/api/projects/{pid}/export").json()["job"]["input"]).read())
+    assert "Boson AI's Higgs Audio" in spec["credits"]
+    h.put(f"/api/projects/{pid}/edit", json={"higgs_credit": False})
+    idle(h)
+    spec = json.loads(open(h.post(f"/api/projects/{pid}/export").json()["job"]["input"]).read())
+    assert not spec.get("credits")
+
+
+def test_worker_request_for_higgs():
+    r = voice.request({"engine": "higgs", "text": "<|emotion:anger|>No!", "ref_audio": "/r.wav", "ref_text": "hi",
+                       "seed": 4, "instruct": "unused"})
+    assert r == {"text": "<|emotion:anger|>No!", "ref_audio": "/r.wav", "ref_text": "hi", "seed": 4,
+                 "temperature": 1.0, "max_new_tokens": 2048}

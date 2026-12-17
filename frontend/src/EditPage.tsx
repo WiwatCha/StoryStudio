@@ -7,7 +7,7 @@ type Props = {
   live: Live | null; meta: Meta; onError: (e: unknown) => void; sel: string | null; setSel: (id: string) => void
   goVideo: () => void
 }
-const DEFAULT: Edit = { order: [], trims: {}, xfade: 0.3, subs: {}, burn: true, music: null, music_vol: 0.25, keep_audio: true, strip: true }
+const DEFAULT: Edit = { order: [], trims: {}, xfade: 0.3, subs: {}, burn: true, music: null, music_vol: 0.25, keep_audio: true, strip: true, higgs_credit: true }
 
 export default function EditPage(props: Props) {
   const { live, meta, onError, sel, setSel } = props
@@ -26,6 +26,7 @@ export default function EditPage(props: Props) {
 }
 
 function Editor({ p, live, onError, goVideo }: Props & { p: Project }) {
+  const usesHiggs = p.shots.some(s => (s.lines ?? []).some(l => l.takes?.find(t => t.path === l.take)?.engine === 'higgs'))
   const [e, setE] = useState<Edit>({ ...DEFAULT, ...p.edit })
   useEffect(() => { setE(x => ({ ...x, music: p.edit?.music ?? null })) }, [p.edit?.music])
   const [drag, setDrag] = useState<number | null>(null)
@@ -117,6 +118,12 @@ function Editor({ p, live, onError, goVideo }: Props & { p: Project }) {
         <label className="check strong"><input type="checkbox" checked={e.strip} onChange={ev => save({ ...e, strip: ev.target.checked })} />
           ล้าง metadata ตอนส่งออก</label>
         <p className="muted hint">ไม่มี prompt ชื่อโมเดล หรือที่อยู่ไฟล์ติดไปกับวิดีโอและภาพนิ่ง (บันทึกที่มาไว้ในเครื่องนี้แทน)</p>
+        {usesHiggs && <>
+          <label className="check strong"><input type="checkbox" checked={e.higgs_credit ?? true}
+            onChange={ev => save({ ...e, higgs_credit: ev.target.checked })} />ทำไฟล์เครดิต Higgs ให้ด้วย</label>
+          <p className="warn-text hint">มีเสียงพากย์จาก Higgs: ถ้าลงคลิปหารายได้ ต้องใส่ “This audio was created with Boson AI's Higgs Audio”
+            ในคำอธิบายคลิปให้เห็นชัด แอปจะเขียนไว้ในไฟล์ “credits.txt” ข้างวิดีโอ และห้ามใช้เสียงนี้ในเกมหรือแอปที่ขายหรือแจก</p>
+        </>}
       </div>
 
       {p.exports?.length ? (

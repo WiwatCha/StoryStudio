@@ -8,6 +8,43 @@ type Props = {
   goVideo: () => void; goEdit: () => void
 }
 
+const EMOTION_TH: Record<string, string> = {
+  affection: 'อ่อนโยน รักใคร่', amusement: 'ขำ สนุก', anger: 'โกรธ', arousal: 'ตื่นเต้นเร้าใจ', awe: 'ทึ่ง ตะลึง',
+  bitterness: 'ขมขื่น', confusion: 'งุนงง', contemplation: 'ครุ่นคิด', contentment: 'พอใจ สบายใจ',
+  determination: 'มุ่งมั่น', disgust: 'รังเกียจ', elation: 'ดีใจสุดๆ', enthusiasm: 'กระตือรือร้น', fear: 'กลัว',
+  helplessness: 'สิ้นหวัง', longing: 'โหยหา คิดถึง', pride: 'ภูมิใจ', relief: 'โล่งใจ', sadness: 'เศร้า',
+  shame: 'อับอาย', surprise: 'ประหลาดใจ',
+}
+const ENGINE_NAME: Record<string, string> = { voxcpm: 'VoxCPM2', higgs: 'Higgs' }
+
+function EnginePick({ p, meta, onError }: { p: Project; meta: Meta; onError: (e: unknown) => void }) {
+  const cur = p.voice_engine ?? 'voxcpm'
+  const higgsOk = meta.tts_engines?.higgs?.installed
+  const set = (engine: string) => api('PUT', `/api/projects/${p.id}/voice_engine`, { engine }).catch(onError)
+  return (
+    <div className="row toolbar engine-pick">
+      <span className="label">โมเดลเสียง</span>
+      <div className="seg small">
+        <button className={cur === 'voxcpm' ? 'on' : ''} onClick={() => set('voxcpm')}>VoxCPM2 (แนะนำ)</button>
+        <button className={cur === 'higgs' ? 'on' : ''} disabled={!higgsOk} onClick={() => set('higgs')}
+          title={higgsOk ? undefined : 'ยังไม่ได้ติดตั้ง'}>Higgs (ใส่อารมณ์){higgsOk ? '' : ' · ยังไม่ได้ติดตั้ง'}</button>
+      </div>
+      <details className="explain">
+        <summary>ⓘ ต่างกันยังไง</summary>
+        <div className="explain-body">
+          <p><b>VoxCPM2 (แนะนำ)</b>: เร็ว ใช้ RAM ราว 7 GB ออกแบบเสียงจากคำบรรยายได้ และโคลนจากคลิปได้
+            ใช้เชิงพาณิชย์ได้เต็มที่ (Apache 2.0) ใส่ในเกมหรือแอปที่ขายได้</p>
+          <p><b>Higgs</b>: เลือกอารมณ์ได้ 21 แบบ (โกรธ เศร้า ตื่นเต้น ฯลฯ) แต่ช้ากว่าเล็กน้อย ใช้ RAM ราว 11 GB
+            ออกแบบเสียงเองไม่ได้ จึงโคลนจากคลิปของตัวละคร หรือจาก “ตัวอย่างเสียง” ที่ VoxCPM2 ทำไว้</p>
+          <p className="muted">ไลเซนส์ Higgs: ทำคลิปลงช่องของตัวเองและหารายได้ได้ ถ้าใส่เครดิต “Boson AI's Higgs Audio”
+            ไว้ในคำอธิบายคลิปให้เห็นชัด (แอปทำไฟล์ข้อความเครดิตให้ตอนส่งออก) แต่ห้ามใช้เสียงจาก Higgs
+            ในเกม แอป หรือสินค้าที่ขายหรือแจก ถ้าจะใช้แบบนั้นให้เลือก VoxCPM2</p>
+        </div>
+      </details>
+    </div>
+  )
+}
+
 const clipSeconds = (s: Shot) => {
   const t = s.takes?.find(x => x.path === s.take)
   return t ? t.frames / 24 : s.duration ?? 4
@@ -65,13 +102,14 @@ function Voices({ p, live, meta, onError, goVideo, goEdit }: Props & { p: Projec
         : over ? 'บางบรรทัดยาวกว่าคลิป: ย่อบท เลื่อนจุดเริ่ม หรือไปขั้นวิดีโอกด “ยาวขึ้น”'
         : 'ฟังแล้วเลือกเสียงที่ชอบ แล้วไปขั้น 6 ตัดต่อ'}</div>
 
+      <EnginePick p={p} meta={meta} onError={onError} />
       <div className="voices">
         <NarratorCard p={p} meta={meta} onError={onError} busy={ttsJobs.some(j => j.target?.kind === 'voice_preview' && j.target?.project_id === p.id)} />
         {used.map(c => <CharVoice key={c.id} c={c} meta={meta} onError={onError}
           busy={ttsJobs.some(j => j.target?.kind === 'voice_preview' && j.target?.character_id === c.id)} />)}
       </div>
 
-      {p.shots.map((s, i) => <ShotLines key={s.id} p={p} s={s} i={i} chars={used} onError={onError} jobsOf={lineJobs} />)}
+      {p.shots.map((s, i) => <ShotLines key={s.id} p={p} s={s} i={i} meta={meta} chars={used} onError={onError} jobsOf={lineJobs} />)}
     </div>
   )
 }
@@ -142,8 +180,8 @@ function Preview({ path, busy, make, disabled }: { path?: string | null; busy: b
   )
 }
 
-function ShotLines({ p, s, i, chars, onError, jobsOf }: {
-  p: Project; s: Shot; i: number; chars: Character[]; onError: (e: unknown) => void
+function ShotLines({ p, s, i, meta, chars, onError, jobsOf }: {
+  p: Project; s: Shot; i: number; meta: Meta; chars: Character[]; onError: (e: unknown) => void
   jobsOf: (lid?: string) => ReturnType<typeof activeJobs>
 }) {
   const [lines, setLines] = useState<Line[]>(s.lines ?? [])
@@ -178,6 +216,19 @@ function ShotLines({ p, s, i, chars, onError, jobsOf }: {
                     <option value="narrator">🎙️ ผู้บรรยาย</option>
                     {chars.map(c => <option key={c.id} value={c.id}>🗣️ {c.name}</option>)}
                   </select>
+                  <select value={ln.engine ?? ''} title="โมเดลเสียงของบรรทัดนี้"
+                    onChange={e => save(lines.map((x, j) => j === k ? { ...x, engine: e.target.value || null } : x))}>
+                    <option value="">ตามเรื่อง ({ENGINE_NAME[p.voice_engine ?? 'voxcpm']})</option>
+                    <option value="voxcpm">VoxCPM2</option>
+                    <option value="higgs" disabled={!meta.tts_engines?.higgs?.installed}>Higgs</option>
+                  </select>
+                  {(ln.engine || p.voice_engine || 'voxcpm') === 'higgs' && (
+                    <select value={ln.emotion ?? ''} title="อารมณ์ (Higgs)"
+                      onChange={e => save(lines.map((x, j) => j === k ? { ...x, emotion: e.target.value || null } : x))}>
+                      <option value="">อารมณ์: ปกติ</option>
+                      {(meta.higgs_emotions ?? []).map(m => <option key={m} value={m}>{EMOTION_TH[m] ?? m}</option>)}
+                    </select>
+                  )}
                   <label className="inline">เริ่มที่ <input className="num" type="number" step={0.1} min={0} value={ln.offset}
                     onChange={e => edit(k, { offset: Number(e.target.value) })} onBlur={() => save(lines)} /> วิ</label>
                   <span className="card-tools">
@@ -205,6 +256,7 @@ function ShotLines({ p, s, i, chars, onError, jobsOf }: {
                         <button className={t.path === ln.take ? 'badge ok' : 'ghost'} onClick={() =>
                           api('PUT', `/api/projects/${p.id}/shots/${s.id}/lines/${ln.id}/take`, { path: t.path }).catch(onError)}>
                           {t.path === ln.take ? `✓ ใช้เสียง ${n + 1}` : `ใช้เสียง ${n + 1}`}</button>
+                        <span className="muted">{ENGINE_NAME[t.engine ?? 'voxcpm']}{t.emotion ? ' · ' + (EMOTION_TH[t.emotion] ?? t.emotion) : ''}</span>
                       </div>
                     ))}
                   </div>

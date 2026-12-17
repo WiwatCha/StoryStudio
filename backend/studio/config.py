@@ -25,6 +25,9 @@ def defaults() -> dict:
         "ltx_model": str(D / "MLX-VIDEO" / "ltx-2.3-mlx-q4"),
         "tts_python": str(D / "StoryStudio-TTS" / ".venv" / "bin" / "python"),
         "tts_model": str(D / "models-tts" / "VoxCPM2-8bit"),
+        # optional, never bundled: research/non-commercial licence with a creator grant (credit required)
+        "higgs_model": str(D / "models-tts" / "higgs-tts-3-4b"),
+        "whisper_model": str(D / "models-tts" / "whisper-large-v3-turbo"),
         "data_dir": str(APP / "studio_data"),
         "port": 8790,
     }
