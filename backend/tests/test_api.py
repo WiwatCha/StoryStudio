@@ -19,9 +19,10 @@ class FakeTranslator:
     def __init__(self, works=True):
         self.calls, self.works = [], works
 
-    def translate_many(self, texts):
-        self.calls.append(list(texts))
-        return {t: f"EN<{t}>" for t in texts} if self.works else {}
+    def translate_many(self, texts, looks=()):
+        allt = list(looks) + list(texts)
+        self.calls.append(allt)
+        return {t: f"EN<{t}>" for t in allt} if self.works else {}
 
 
 @pytest.fixture

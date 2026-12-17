@@ -72,11 +72,12 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             p = store.get("projects", t["project_id"]) if kind == "shot" else None
             cids = list(dict.fromkeys(s["character_id"] for s in p["shots"])) if p else [t["character_id"]]
             chars = {cid: store.get("characters", cid) for cid in cids}
-            todo = [look(c) for c in chars.values() if c and has_thai(look(c)) and look(c) not in (c.get("en") or {})]
+            looks = [look(c) for c in chars.values() if c and has_thai(look(c)) and look(c) not in (c.get("en") or {})]
+            todo = []
             if p:
                 todo += [x for s in p["shots"] for x in (s["description"], s.get("extra", ""))
                          if has_thai(x) and x not in (s.get("en") or {})]
-            got = app.state.translator.translate_many(todo) if todo else {}
+            got = app.state.translator.translate_many(todo, looks=looks) if todo or looks else {}
             if got:
                 for cid, c in chars.items():
                     if c and look(c) in got:
