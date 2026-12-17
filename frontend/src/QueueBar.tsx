@@ -8,6 +8,10 @@ export default function QueueBar({ live, onError }: { live: Live | null; onError
   const [done, total] = cur?.progress ?? [0, 0]
   const pct = total ? Math.round((100 * done) / total) : 0
   const ramPct = Math.round((100 * ram.used_gb) / ram.total_gb)
+  const waiting = q.jobs.filter(j => j.status === 'queued')
+  const cancel = (id: string) => api('DELETE', `/api/jobs/${id}`).catch(onError)
+  const cancelAll = () => window.confirm(`ยกเลิกงานทั้งหมด ${waiting.length + (cur ? 1 : 0)} งาน?`) &&
+    api('DELETE', '/api/jobs').catch(onError)
   const lastFail = [...q.jobs].reverse().find(j => j.status === 'failed' && (j.finished ?? 0) > Date.now() / 1000 - 600)
   return (
     <footer className="queue">
@@ -21,11 +25,19 @@ export default function QueueBar({ live, onError }: { live: Live | null; onError
         <div>รอคิว {q.queued} งาน · {duration(q.eta_s)} · <b>{finishAt(q.eta_s)}</b></div>
         <small className="muted">ปิดหน้านี้ได้ งานยังทำต่อ</small>
       </div>}
+      {waiting.length > 0 && <div className="q-list" aria-label="งานที่รอคิว">
+        {waiting.slice(0, 4).map(j => (
+          <span key={j.id}>{j.label ?? engineName(j.engine)}
+            <button title="ยกเลิกงานนี้" aria-label={'ยกเลิก ' + (j.label ?? '')} onClick={() => cancel(j.id)}>✕</button></span>
+        ))}
+        {waiting.length > 4 && <span>+{waiting.length - 4} งาน</span>}
+      </div>}
       <div className="q-ram" title="หน่วยความจำที่ใช้ทั้งเครื่อง">
         RAM {ram.used_gb}/{ram.total_gb} GB
         <div className={'bar small' + (ramPct > 85 ? ' hot' : '')}><div style={{ width: `${ramPct}%` }} /></div>
       </div>
-      {cur && <button className="ghost" onClick={() => api('DELETE', `/api/jobs/${cur.id}`).catch(onError)}>ยกเลิก</button>}
+      {cur && <button className="ghost" onClick={() => cancel(cur.id)}>ยกเลิกงานนี้</button>}
+      {cur && waiting.length > 0 && <button className="ghost" onClick={cancelAll}>ยกเลิกทั้งหมด</button>}
     </footer>
   )
 }

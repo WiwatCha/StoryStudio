@@ -49,3 +49,17 @@ export function journeyStep(chars: CharLike[], stories: StoryLike[]): number {
   if (stories.some(s => s.shots.length > 0 && s.shots.every(x => x.chosen))) return 3
   return 2
 }
+
+/** The list with one item moved from one place to another (drag to reorder shots). */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  const out = [...list]
+  const [x] = out.splice(from, 1)
+  out.splice(Math.max(0, Math.min(to, out.length)), 0, x)
+  return out
+}
+
+/** Number key 1..9 -> index of the image to pick, or null. */
+export function keyPick(key: string, count: number): number | null {
+  const n = /^[1-9]$/.test(key) ? Number(key) : 0
+  return n >= 1 && n <= count ? n - 1 : null
+}

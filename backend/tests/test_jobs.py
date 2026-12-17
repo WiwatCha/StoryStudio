@@ -235,3 +235,42 @@ def test_prepare_runs_in_queue_before_argv(tmp_path):
         assert q.snapshot()["jobs"][0]["prompt"] == "translated"
     finally:
         q.stop()
+
+
+def test_notifies_once_when_batch_finishes(tmp_path):
+    said = []
+    q = JobQueue(tmp_path / "jobs.json", argv, notify=lambda title, body: said.append((title, body)), notify_min_s=0)
+    q.start()
+    try:
+        a = q.submit(job(tmp_path, "a"))
+        b = q.submit(job(tmp_path, "b", fail=True))
+        wait(q, lambda: status(q, b["id"])["status"] == "failed" and len(said) == 1)
+        time.sleep(0.3)
+        assert len(said) == 1
+        assert "1" in said[0][1] and "ไม่สำเร็จ" in said[0][1]
+        assert status(q, a["id"])["status"] == "done"
+    finally:
+        q.stop()
+
+
+def test_short_batches_do_not_notify(tmp_path):
+    said = []
+    q = JobQueue(tmp_path / "jobs.json", argv, notify=lambda t, b: said.append(b), notify_min_s=60)
+    q.start()
+    try:
+        a = q.submit(job(tmp_path, "a"))
+        wait(q, lambda: status(q, a["id"])["status"] == "done")
+        time.sleep(0.3)
+        assert said == []
+    finally:
+        q.stop()
+
+
+def test_cancel_all_cancels_queued_and_running(q, tmp_path):
+    a = q.submit(job(tmp_path, "a", sleep=0.5))
+    b = q.submit(job(tmp_path, "b"))
+    c = q.submit(job(tmp_path, "c"))
+    wait(q, lambda: status(q, a["id"])["status"] == "running")
+    assert q.cancel_all() == 3
+    wait(q, lambda: status(q, a["id"])["status"] == "cancelled")
+    assert status(q, b["id"])["status"] == status(q, c["id"])["status"] == "cancelled"

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, BACKLIGHT, img, pendingFor, useEngine, waitText, type Character, type Live, type Meta, type Project, type Shot } from './api'
 import { EnginePicker } from './EnginePicker'
 import { Thumb } from './CharacterPage'
-import { duration, shotEstimate } from './journey'
+import { duration, keyPick, moveItem, shotEstimate } from './journey'
 
 const blank = (cid: string): Shot => ({ character_id: cid, size: 'medium', description: '', lighting: 'soft_day', extra: '', candidates: [], chosen: null, warning: false })
 
@@ -74,6 +74,22 @@ function Board({ p, chars, live, meta, onError, goChars }: { p: Project; chars: 
   const [zoom, setZoom] = useState<string | null>(null)
   const dirty = useRef(false)
   const [sending, setSending] = useState(false)
+  const [active, setActive] = useState<string | null>(null)  // shot that number keys pick in
+  const [dragFrom, setDragFrom] = useState<number | null>(null)
+  const [dropAt, setDropAt] = useState<number | null>(null)
+
+  // number keys 1-9 pick an image in the shot the pointer was last on (not while typing)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName)) return
+      const s = shots.find(x => x.id === active)
+      const k = s ? keyPick(e.key, s.candidates.length) : null
+      if (s && k !== null) api('PUT', `/api/projects/${p.id}/shots/${s.id}/pick`, { path: s.candidates[k] }).catch(onError)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [shots, active, p.id, onError])
 
   // take server updates (new candidates, picks) unless the user has unsaved typing
   const withServerResults = (local: Shot[], server: Shot[]) =>
@@ -119,6 +135,11 @@ function Board({ p, chars, live, meta, onError, goChars }: { p: Project; chars: 
       <button className="primary" onClick={goChars}>← ไปสร้างตัวละคร</button>
     </div>
   )
+  const pick = (s: Shot, c: string) => api('PUT', `/api/projects/${p.id}/shots/${s.id}/pick`, { path: c }).catch(onError)
+  const reorder = (from: number, to: number) => {
+    if (from === to) return
+    const n = moveItem(shots, from, to); setShots(n); save(n).catch(onError)
+  }
   const est = shotEstimate(todo, count, live?.queue.avg, engine || 'flux3')
   const allPicked = shots.length > 0 && shots.every(s => s.chosen)
   const scrollTo = (sid?: string) => sid && document.getElementById('shot-' + sid)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -144,8 +165,12 @@ function Board({ p, chars, live, meta, onError, goChars }: { p: Project; chars: 
             const pic = s.chosen ?? s.candidates[0]
             const busy = s.id ? pending(s.id) : 0
             return (
-              <button key={s.id ?? 'n' + i} className={'frame' + (s.chosen ? ' picked' : '')} onClick={() => scrollTo(s.id)}
-                title={s.description}>
+              <button key={s.id ?? 'n' + i} className={'frame' + (s.chosen ? ' picked' : '') + (dropAt === i && dragFrom !== i ? ' drop' : '')}
+                onClick={() => scrollTo(s.id)} title={s.description + ' (ลากเพื่อสลับลำดับ)'}
+                draggable={!!s.id} onDragStart={e => { setDragFrom(i); e.dataTransfer.effectAllowed = 'move' }}
+                onDragOver={e => { e.preventDefault(); setDropAt(i) }} onDragLeave={() => setDropAt(null)}
+                onDrop={e => { e.preventDefault(); if (dragFrom !== null) reorder(dragFrom, i); setDragFrom(null); setDropAt(null) }}
+                onDragEnd={() => { setDragFrom(null); setDropAt(null) }}>
                 {pic ? <img src={img(pic)} alt="" /> : <span className="empty-frame">{busy ? '⏳' : 'ยังไม่มีภาพ'}</span>}
                 <span className="frame-n">{i + 1}</span>
               </button>
@@ -157,7 +182,8 @@ function Board({ p, chars, live, meta, onError, goChars }: { p: Project; chars: 
         const warn = BACKLIGHT.test(s.description + ' ' + s.extra)
         const wait = s.id ? pending(s.id) : 0
         return (
-          <div key={s.id ?? 'n' + i} id={s.id ? 'shot-' + s.id : undefined} className="card shot">
+          <div key={s.id ?? 'n' + i} id={s.id ? 'shot-' + s.id : undefined} className={'card shot' + (active && active === s.id ? ' active' : '')}
+            onMouseEnter={() => s.id && setActive(s.id)} onFocus={() => s.id && setActive(s.id)}>
             <div className="shot-form">
               <div className="row">
                 <b>ช็อต {i + 1}</b>
@@ -199,7 +225,7 @@ function Board({ p, chars, live, meta, onError, goChars }: { p: Project; chars: 
             <div className="grid shots">
               {s.candidates.map(c => (
                 <Thumb key={c} src={c} on={c === s.chosen} onZoom={setZoom}
-                  onPick={() => api('PUT', `/api/projects/${p.id}/shots/${s.id}/pick`, { path: c }).catch(onError)} />
+                  onPick={() => pick(s, c)} />
               ))}
               {s.id && jobsOf(s.id).map(j => (
                 <div key={j.id} className="thumb wide wait">{waitText(j)}</div>
@@ -209,7 +235,7 @@ function Board({ p, chars, live, meta, onError, goChars }: { p: Project; chars: 
               <div className="row">
                 <button className="ghost" disabled={!!wait} onClick={() => reroll(s)}>สุ่มใหม่</button>
                 <button className="ghost" disabled={!!wait} onClick={() => setAsking({ id: s.id!, text: s.extra })}>แก้ด้วยคำพูด</button>
-                {!s.chosen && <span className="muted">แตะภาพที่ชอบเพื่อเลือก</span>}
+                <span className="muted keys">{s.chosen ? '' : 'แตะภาพที่ชอบเพื่อเลือก · '}กดเลข 1–{Math.min(9, s.candidates.length)} เพื่อเลือกได้</span>
               </div>
             )}
             {asking && asking.id === s.id && (
