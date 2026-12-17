@@ -13,7 +13,7 @@ import psutil
 
 from . import progress
 
-DEFAULT_SECONDS = {"zimage": 130, "flux2": 120, "ltx": 190}
+DEFAULT_SECONDS = {"zimage": 130, "flux2": 120, "flux3": 420, "ltx": 190}
 ACTIVE = ("queued", "running")
 
 

@@ -263,3 +263,40 @@ def test_shot_edits_never_drop_a_finished_image(client, action):
     idle(client)
     s = client.get(f"/api/projects/{pid}").json()["shots"][0]
     assert "projects/x/new.png" in s["candidates"]
+
+
+def test_edit_engine_defaults_to_flux3_and_fast_option_is_flux2(client):
+    m = client.get("/api/meta").json()
+    assert m["edit_engines"] == {"flux3": "แม่นยำ (FLUX 3)", "flux2": "เร็ว (FLUX.2)"}
+    assert m["edit_engine"] == "flux3"
+    ch = client.post("/api/characters", json={"name": "A", "style": "real", "description": "d"}).json()
+    cid = ch["id"]
+    client.post(f"/api/characters/{cid}/hero", json={"count": 1}); idle(client)
+    hero = client.get(f"/api/characters/{cid}").json()["hero_candidates"][0]
+    client.put(f"/api/characters/{cid}/hero", json={"path": hero})
+    jobs = client.post(f"/api/characters/{cid}/sheet", json={}).json()["jobs"]
+    # FLUX 3 copies the full-body ref verbatim for the back view (front-facing), so back always uses FLUX.2
+    assert {j["target"]["view"]: j["engine"] for j in jobs} == {
+        "threeq": "flux3", "side": "flux3", "full": "flux3", "back": "flux2"}
+    idle(client)
+    j = client.post(f"/api/characters/{cid}/views/side/reroll", json={"engine": "flux2"}).json()["jobs"][0]
+    assert j["engine"] == "flux2"
+    idle(client)
+    j = client.post(f"/api/characters/{cid}/views/back/reroll", json={"engine": "flux3"}).json()["jobs"][0]
+    assert j["engine"] == "flux2"
+    assert client.post(f"/api/characters/{cid}/views/side/reroll", json={"engine": "zimage"}).status_code == 400
+    idle(client)
+
+
+def test_shots_use_chosen_engine(client):
+    cid = make_locked_character(client)
+    p = client.post("/api/projects", json={"name": "P", "style": "real"}).json()
+    client.put(f"/api/projects/{p['id']}/shots", json=[
+        {"character_id": cid, "size": "close", "description": "smiles", "lighting": "soft_day"}])
+    jobs = client.post(f"/api/projects/{p['id']}/generate", json={"count": 1, "engine": "flux2"}).json()["jobs"]
+    assert [j["engine"] for j in jobs] == ["flux2"]
+    idle(client)
+    sid = client.get(f"/api/projects/{p['id']}").json()["shots"][0]["id"]
+    jobs = client.post(f"/api/projects/{p['id']}/shots/{sid}/reroll", json={"count": 1}).json()["jobs"]
+    assert [j["engine"] for j in jobs] == ["flux3"]
+    idle(client)

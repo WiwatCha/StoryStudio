@@ -109,19 +109,27 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         refs = [store.abs(c["hero"])] + [store.abs(r) for r in c["refs"] if r != c["hero"]]
         return refs[:3]
 
-    def view_job(c: dict, view: str, seed: int) -> dict:
+    def edit_engine(body: dict) -> str:
+        e = body.get("engine") or full_cfg["edit_engine"]
+        if e not in engines.EDIT_ENGINES:
+            raise HTTPException(400, "ไม่รู้จักโมเดลที่เลือก")
+        return e
+
+    def view_job(c: dict, view: str, seed: int, engine: str) -> dict:
         folder = store.root / "characters" / c["id"] / "sheet"
         seed, out = free_output(folder, view, seed)
         refs = char_refs(c)
         if view == "back":
             full = c["views"].get("full")
             refs = refs[:2] + [str(folder / f"full_s{c['_full_seed']}.png") if "_full_seed" in c else store.abs(full)]
-        return {"engine": "flux2", "prompt": prompts.view_prompt(view, c["style"], c["description"]), "seed": seed,
+        if view == "back":
+            engine = "flux2"  # FLUX 3 returns the full-body ref unchanged (still facing front); FLUX.2 turns her around
+        return {"engine": engine, "prompt": prompts.view_prompt(view, c["style"], c["description"]), "seed": seed,
                 "width": VIEW_SIZE[0], "height": VIEW_SIZE[1], "refs": refs, "output": out,
                 "label": f"{c['name']} · {VIEW_LABELS[view]}",
                 "target": {"kind": "view", "character_id": c["id"], "view": view, "hero": c["hero"]}}
 
-    def shot_job(p: dict, s: dict, seed: int) -> dict:
+    def shot_job(p: dict, s: dict, seed: int, engine: str) -> dict:
         c = character(s["character_id"])
         if not c["locked"]:
             raise HTTPException(400, f"ล็อกตัวละคร {c['name']} ก่อนสร้างช็อต")
@@ -130,7 +138,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         seed, out = free_output(folder, "key", seed)
         identity = c.get("identity") or c["name"]
         n = p["shots"].index(s) + 1
-        return {"engine": "flux2", "prompt": prompts.shot_prompt(s, identity, p["style"]), "seed": seed,
+        return {"engine": engine, "prompt": prompts.shot_prompt(s, identity, p["style"]), "seed": seed,
                 "width": SHOT_SIZE[0], "height": SHOT_SIZE[1], "refs": prompts.select_refs(s["size"], sheet),
                 "output": out, "label": f"ช็อต {n} · {prompts.SIZES[s['size']][0]}",
                 "target": {"kind": "shot", "project_id": p["id"], "shot_id": s["id"]}}
@@ -140,7 +148,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
     def meta():
         return {"sizes": {k: v[0] for k, v in prompts.SIZES.items()},
                 "lighting": {k: v[0] for k, v in prompts.LIGHTING.items()},
-                "styles": prompts.STYLE_LABELS, "views": VIEW_LABELS}
+                "styles": prompts.STYLE_LABELS, "views": VIEW_LABELS,
+                "edit_engines": engines.EDIT_ENGINES, "edit_engine": full_cfg["edit_engine"]}
 
     @app.get("/api/queue")
     def get_queue():
@@ -219,12 +228,13 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
     def make_sheet(cid: str, body: dict = Body(default={})):
         with submit_lock:
             c = editable(cid)
+            engine = edit_engine(body)
             if not c["hero"]:
                 raise HTTPException(400, "เลือกหน้าตัวละครก่อน")
             seed = int(body.get("seed") or SHEET_SEED)
             jobs = []
             for view in prompts.VIEW_ORDER:
-                j = view_job(c, view, seed)
+                j = view_job(c, view, seed, engine)
                 if view == "full":
                     c["_full_seed"] = j["seed"]  # back view references the full body being made now
                 jobs.append(submit(j))
@@ -234,13 +244,14 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
     def reroll_view(cid: str, view: str, body: dict = Body(default={})):
         with submit_lock:
             c = editable(cid)
+            engine = edit_engine(body)
             if view not in prompts.VIEWS:
                 raise HTTPException(400, "ไม่รู้จักมุมนี้")
             if view == "back" and "full" not in c["views"]:
                 raise HTTPException(400, "ต้องมีภาพเต็มตัวก่อน")
             if not c["hero"]:
                 raise HTTPException(400, "เลือกหน้าตัวละครก่อน")
-            return {"jobs": [submit(view_job(c, view, int(body.get("seed") or random.randint(1, 99_999))))]}
+            return {"jobs": [submit(view_job(c, view, int(body.get("seed") or random.randint(1, 99_999)), engine))]}
 
     @app.post("/api/characters/{cid}/lock")
     def lock(cid: str):
@@ -298,20 +309,22 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
     def generate(pid: str, body: dict = Body(default={})):
         with submit_lock:
             p = project(pid)
+            engine = edit_engine(body)
             count = max(1, min(int(body.get("count", 4)), 8))
             busy = busy_shots()
             todo = [s for s in p["shots"] if not s["candidates"] and s["id"] not in busy]
-            planned = [(s, shot_job(p, s, SHOT_SEED)) for s in todo]  # raises before queuing anything
+            planned = [(s, shot_job(p, s, SHOT_SEED, engine)) for s in todo]  # raises before queuing anything
             jobs = []
             for s, first in planned:
                 for i in range(count):
-                    jobs.append(submit(shot_job(p, s, SHOT_SEED + i) if i else first))
+                    jobs.append(submit(shot_job(p, s, SHOT_SEED + i, engine) if i else first))
             return {"jobs": jobs}
 
     @app.post("/api/projects/{pid}/shots/{sid}/reroll")
     def reroll_shot(pid: str, sid: str, body: dict = Body(default={})):
         with submit_lock:
             p = project(pid)
+            engine = edit_engine(body)
             s = next((x for x in p["shots"] if x["id"] == sid), None)
             if not s:
                 raise HTTPException(404, "ไม่พบช็อต")
@@ -326,7 +339,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 store.update("projects", pid, set_extra)
             count = max(1, min(int(body.get("count", 2)), 8))
             base = random.randint(1, 99_999)
-            return {"jobs": [submit(shot_job(p, s, base + i)) for i in range(count)]}
+            return {"jobs": [submit(shot_job(p, s, base + i, engine)) for i in range(count)]}
 
     @app.put("/api/projects/{pid}/shots/{sid}/pick")
     def pick_shot(pid: str, sid: str, body: dict = Body(...)):
