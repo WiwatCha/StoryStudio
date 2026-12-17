@@ -19,7 +19,7 @@ export type Shot = {
   en?: Record<string, string>  // English sent to the image model, keyed by the Thai text
   camera?: string; motion?: string; duration?: number; takes?: Take[]; take?: string | null
 }
-export type Draft = { character_id: string; size: string; description: string; en: string; lighting: string; camera: string; motion: string; duration: number }
+export type Draft = { id?: string; character_id: string; size: string; description: string; en: string; lighting: string; camera: string; motion: string; duration: number }
 export type Edit = {
   order: string[]; trims: Record<string, [number, number | null]>; xfade: number; subs: Record<string, string>
   burn: boolean; music: string | null; music_vol: number; keep_audio: boolean; strip: boolean

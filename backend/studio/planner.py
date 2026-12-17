@@ -24,8 +24,10 @@ Frame: {frame}.
 Reply with JSON only: an array of {n} objects, in story order, each with:
  "character": one of the names above,
  "size": "close" | "medium" | "wide" | "back",
- "description": what happens in the shot, one short sentence in Thai,
- "en": the same in English, concrete and visual (place, action, 1-2 props), starting with "she" or "he",
+ "description": a short Thai summary of the shot for the user,
+ "en": a detailed English image prompt for this shot WITHOUT the character's face, hair or clothes (the app adds
+   those itself so the character stays identical): start with "she" or "he" and the action, then the setting with
+   1-2 concrete props, camera angle and lens (e.g. eye level, 35mm), and the mood; 25-45 words,
  "lighting": one of {lighting} (light the face from the front or side, never backlit),
  "camera": one of {cameras} (static, slow push-in, slow pull-back, slow pan, tracking),
  "motion": English, what moves during the clip in time order from second 0, observable physical actions only;
@@ -34,11 +36,17 @@ Reply with JSON only: an array of {n} objects, in story order, each with:
 No text outside the JSON."""
 
 
-def messages(idea: str, chars: list[dict], n: int, aspect: str) -> list[dict]:
+def messages(idea: str, chars: list[dict], n: int, aspect: str, redo: dict | None = None) -> list[dict]:
     names = ", ".join(f'{c["name"]} ({c.get("look") or "no description"})' for c in chars)
     frame = "vertical 9:16 for phones" if aspect == "9:16" else "horizontal 16:9"
     system = SYSTEM.format(n=n, names=names, frame=frame, lighting=", ".join(LIGHTING), cameras=", ".join(CAMERAS))
-    return [{"role": "system", "content": system}, {"role": "user", "content": f"Story ({n} shots):\n{idea.strip()}"}]
+    user = f"Story ({n} shots):\n{idea.strip()}"
+    if redo:  # one shot again, fitting between its neighbours
+        ctx = "\n".join(f"Shot {i + 1}: {t}" for i, t in enumerate(redo.get("context") or []))
+        user = (f"Story:\n{idea.strip()}\n\nThe storyboard so far:\n{ctx}\n\nWrite a new version of shot "
+                f"{redo['index'] + 1} only (exactly 1 shot in the array), different from the current one."
+                + (f" The user asks: {redo['note']}" if redo.get("note") else ""))
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 def _json_part(text: str):
@@ -51,8 +59,12 @@ def _json_part(text: str):
         raise ValueError("โมเดลไม่ได้ตอบเป็นรายการช็อต")
     try:
         data, _ = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError as e:
-        raise ValueError(f"คำตอบของโมเดลอ่านไม่ได้ ({e.msg})")
+    except json.JSONDecodeError:
+        fixed = re.sub(r",\s*([}\]])", r"\1", text[start:].replace("“", '"').replace("”", '"'))  # common slips
+        try:
+            data, _ = json.JSONDecoder().raw_decode(fixed)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"คำตอบของโมเดลอ่านไม่ได้ ({e.msg})")
     if isinstance(data, dict):
         data = data.get("shots", data)
     if not isinstance(data, list):
@@ -115,7 +127,7 @@ def run(cfg: dict, req: dict, chat=_http_chat, lms=subprocess.run) -> list[dict]
     names = [c["name"] for c in req["characters"]]
     n = int(req["n"])
     call = lambda *a: lms([cfg["lms_bin"], *a], capture_output=True, text=True, timeout=600)
-    msgs = messages(req["idea"], req["characters"], n, req.get("aspect", "16:9"))
+    msgs = messages(req["idea"], req["characters"], n, req.get("aspect", "16:9"), req.get("redo"))
     loaded_here = False
     try:
         loaded_here = True  # set first: a load that fails halfway still gets unloaded; a leftover goes too
@@ -123,7 +135,7 @@ def run(cfg: dict, req: dict, chat=_http_chat, lms=subprocess.run) -> list[dict]
             call("load", model, "--identifier", IDENT, "-c", "8192", "-y")
         err = None
         for _ in range(2):  # one retry, telling the model what was wrong
-            body = {"model": IDENT, "temperature": 0.4, "max_tokens": 400 * n + 400, "reasoning_effort": "none",
+            body = {"model": IDENT, "temperature": 0.4, "max_tokens": 500 * n + 400, "reasoning_effort": "none",
                     "messages": msgs}
             text = chat(cfg["llm_url"], body)
             try:

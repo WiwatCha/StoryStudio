@@ -94,3 +94,16 @@ def test_run_unloads_a_leftover_model():
     lms = Lms()
     planner.run(CFG, REQ, chat=lambda u, b: json.dumps([shot()], ensure_ascii=False), lms=lms)
     assert lms.calls[-1][0] == "unload"
+
+
+def test_parse_repairs_trailing_commas_and_smart_quotes():
+    text = '[{“character”: “มายด์”, "size": "close", "description": "ยิ้ม", "en": "she smiles",},]'
+    assert planner.parse(text, ["มายด์"], 1)[0]["en"] == "she smiles"
+
+
+def test_redo_asks_for_one_shot_with_context_and_note():
+    m = planner.messages("ไอเดีย", [{"name": "มายด์", "look": "x"}], 1, "16:9",
+                         redo={"index": 2, "context": ["เข้าร้าน", "นั่งวาด", "แมวมา"], "note": "ให้แมวสีดำ"})
+    text = m[0]["content"] + m[1]["content"]
+    assert "shot 3" in text.lower() and "แมวสีดำ" in text and "นั่งวาด" in text
+    assert "exactly 1" in text

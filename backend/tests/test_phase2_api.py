@@ -220,3 +220,30 @@ def test_bad_trims_rejected_and_double_export_refused(c):
     a = c.post(f"/api/projects/{pid}/export")
     b = c.post(f"/api/projects/{pid}/export")
     assert a.status_code == 200 and b.status_code == 409
+
+
+def test_draft_ids_reorder_and_prompt_preview_share_identity(c):
+    cid, p = planned_project(c)
+    d = p["draft"]
+    assert all(x.get("id") for x in d)
+    r = c.put(f"/api/projects/{p['id']}/draft", json=d[::-1] + [dict(d[0], id="dup1")])
+    assert [x["id"] for x in r.json()["draft"]] == [d[1]["id"], d[0]["id"], "dup1"]
+    prev = c.get(f"/api/projects/{p['id']}/draft/prompts").json()
+    assert len(prev) == 3
+    ident = prev[0]["identity"]
+    assert ident and all(x["prompt"].startswith(ident) for x in prev)
+    assert "she walks" in prev[0]["prompt"]
+
+
+def test_redo_one_draft_shot_replaces_only_that_shot(c):
+    cid, p = planned_project(c)
+    d = p["draft"]
+    one = [{"character": "นารา", "size": "back", "description": "เธอหันหลัง", "en": "she turns away",
+            "lighting": "window", "camera": "static", "motion": "She turns.", "duration": 2}]
+    c.app_ref.state.queue.argv_for = lambda j: [sys.executable, "-c", WRITE, json.dumps({"shots": one}), j["output"]]
+    job = c.post(f"/api/projects/{p['id']}/draft/{d[1]['id']}/redo", json={"note": "หันหลัง"}).json()["job"]
+    req = json.loads(open(job["input"]).read())["request"]
+    assert req["n"] == 1 and req["redo"]["index"] == 1 and req["redo"]["note"] == "หันหลัง"
+    idle(c)
+    nd = c.get(f"/api/projects/{p['id']}").json()["draft"]
+    assert nd[0] == d[0] and nd[1]["description"] == "เธอหันหลัง" and nd[1]["id"] == d[1]["id"]

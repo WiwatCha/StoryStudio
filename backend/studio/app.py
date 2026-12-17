@@ -66,9 +66,17 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         elif t.get("kind") == "plan":
             shots = json.loads(Path(job["output"]).read_text(encoding="utf-8"))["shots"]
             names = t["names"]
-            draft = [{"character_id": names[s["character"]], **{k: s[k] for k in (
+            draft = [{"id": uuid.uuid4().hex[:6], "character_id": names[s["character"]], **{k: s[k] for k in (
                 "size", "description", "en", "lighting", "camera", "motion", "duration")}} for s in shots]
-            store.update("projects", t["project_id"], lambda p: p.update(draft=draft))
+
+            def put(p):
+                if t.get("redo"):  # one card again: replace it where it is now, keep its id
+                    for i, d in enumerate(p.get("draft") or []):
+                        if d.get("id") == t["redo"]:
+                            p["draft"][i] = {**draft[0], "id": d["id"]}
+                else:
+                    p["draft"] = draft
+            store.update("projects", t["project_id"], put)
         elif t.get("kind") == "take":
             take = {"path": rel, "seed": job["seed"], "quality": job.get("quality", "draft"),
                     "level": job.get("level", "normal"), "frames": job["frames"], "extended": bool(t.get("extend"))}
@@ -414,7 +422,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         if aspect not in ("16:9", "9:16"):
             raise HTTPException(400, "สัดส่วนภาพต้องเป็น 16:9 หรือ 9:16")
         return store.new("projects", name=body["name"].strip(), style=body["style"], aspect=aspect, shots=[],
-                         story={"idea": "", "character_ids": [], "n": 4}, draft=None, edit=dict(EDIT_DEFAULTS),
+                         story={"idea": "", "character_ids": [], "n": 6}, draft=None, edit=dict(EDIT_DEFAULTS),
                          exports=[])
 
     @app.put("/api/projects/{pid}/shots")
@@ -523,7 +531,10 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         return store.update("projects", pid, lambda pr: pr.update(story=story))
 
     @app.post("/api/projects/{pid}/plan")
-    def plan(pid: str):
+    def plan_all(pid: str):
+        return plan(pid)
+
+    def plan(pid: str, redo: dict | None = None):
         with submit_lock:
             p = project(pid)
             st = p.get("story") or {}
@@ -538,14 +549,18 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             folder = store.root / "projects" / pid / "story"
             folder.mkdir(parents=True, exist_ok=True)
             stem = time.strftime("plan_%Y%m%d-%H%M%S_") + uuid.uuid4().hex[:4]
-            req = {"idea": st["idea"], "n": st["n"], "aspect": p.get("aspect", "16:9"),
+            req = {"idea": st["idea"], "n": 1 if redo else st["n"], "aspect": p.get("aspect", "16:9"),
                    "characters": [{"name": c["name"], "look": in_english(c, look(c))} for c in chars]}
             src = folder / f"{stem}.in.json"
             src.write_text(json.dumps({"cfg": {k: full_cfg.get(k) for k in (
-                "lms_bin", "llm_url", "translate_model", "plan_model")}, "request": req}, ensure_ascii=False))
+                "lms_bin", "llm_url", "translate_model", "plan_model")},
+                "request": {**req, **({"redo": {k: v for k, v in redo.items() if k != "id"}} if redo else {})}},
+                ensure_ascii=False))
             job = queue.submit({"engine": "plan", "input": str(src), "output": str(folder / f"{stem}.plan"),
-                                "prompt": st["idea"], "seed": 0, "label": f"{p['name']} · วางช็อตด้วย AI",
-                                "target": {"kind": "plan", "project_id": pid,
+                                "prompt": st["idea"], "seed": 0,
+                                "label": f"{p['name']} · " + (f"ปรับช็อต {redo['index'] + 1} ด้วย AI" if redo
+                                                              else "วางช็อตด้วย AI"),
+                                "target": {"kind": "plan", "project_id": pid, "redo": redo["id"] if redo else None,
                                            "names": {c["name"]: c["id"] for c in chars}}})
             return {"job": job}
 
@@ -556,7 +571,34 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             if d.get("size") not in prompts.SIZES or d.get("lighting") not in prompts.LIGHTING \
                     or d.get("camera", "static") not in prompts.CAMERAS:
                 raise HTTPException(400, "ข้อมูลช็อตไม่ถูกต้อง")
+        for d in draft:
+            d["id"] = str(d.get("id") or uuid.uuid4().hex[:6])
         return store.update("projects", pid, lambda pr: pr.update(draft=draft or None))
+
+    @app.get("/api/projects/{pid}/draft/prompts")
+    def draft_prompts(pid: str):
+        """The full English prompts the image model will get: the character's look comes from the locked
+        character (same text in every shot), the scene from the card."""
+        p = project(pid)
+        out = []
+        for d in p.get("draft") or []:
+            c = store.get("characters", d["character_id"]) or {"name": "?", "description": ""}
+            ident = in_english(c, look(c)) if c.get("description") or c.get("identity") else c["name"]
+            desc = (d.get("description") or "").strip()
+            shot = {**d, "extra": "", "en": {desc: d["en"]} if d.get("en") else {}}
+            out.append({"id": d.get("id"), "identity": ident.strip().rstrip("."),
+                        "prompt": prompts.shot_prompt(shot, ident, p["style"])})
+        return out
+
+    @app.post("/api/projects/{pid}/draft/{did}/redo")
+    def redo_draft(pid: str, did: str, body: dict = Body(default={})):
+        p = project(pid)
+        draft = p.get("draft") or []
+        i = next((k for k, d in enumerate(draft) if d.get("id") == did), None)
+        if i is None:
+            raise HTTPException(404, "ไม่พบช็อตนี้")
+        return plan(pid, redo={"index": i, "context": [d.get("description", "") for d in draft],
+                               "note": (body.get("note") or "").strip(), "id": did})
 
     @app.post("/api/projects/{pid}/plan/apply")
     def apply_plan(pid: str):
