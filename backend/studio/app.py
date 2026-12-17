@@ -54,28 +54,52 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                         s["candidates"].append(rel)
             store.update("projects", t["project_id"], adds)
 
+    def look(c: dict) -> str:
+        """The character text every prompt starts with (identity once locked)."""
+        return (c.get("identity") or c["description"] or c["name"]).strip()
+
+    def in_english(c: dict, text: str) -> str:
+        return (c.get("en") or {}).get(text.strip(), text)
+
     def prepare(job: dict) -> None:
-        """Queue thread, before the image model starts: give Thai shot text its English (one LM Studio load
-        for every untranslated shot of the board), then rebuild this job's prompt from it."""
+        """Queue thread, before the image model starts: give Thai character and shot text its English (one
+        LM Studio load for everything still untranslated), then rebuild this job's prompt from it."""
         t = job.get("target") or {}
-        if t.get("kind") != "shot":
+        kind = t.get("kind")
+        if kind not in ("hero", "view", "shot"):
             return
         try:
-            p = store.get("projects", t["project_id"])
-            todo = [x for s in p["shots"] for x in (s["description"], s.get("extra", ""))
-                    if has_thai(x) and x not in (s.get("en") or {})]
+            p = store.get("projects", t["project_id"]) if kind == "shot" else None
+            cids = list(dict.fromkeys(s["character_id"] for s in p["shots"])) if p else [t["character_id"]]
+            chars = {cid: store.get("characters", cid) for cid in cids}
+            todo = [look(c) for c in chars.values() if c and has_thai(look(c)) and look(c) not in (c.get("en") or {})]
+            if p:
+                todo += [x for s in p["shots"] for x in (s["description"], s.get("extra", ""))
+                         if has_thai(x) and x not in (s.get("en") or {})]
             got = app.state.translator.translate_many(todo) if todo else {}
             if got:
+                for cid, c in chars.items():
+                    if c and look(c) in got:
+                        chars[cid] = store.update("characters", cid,
+                                                  lambda ch: ch.setdefault("en", {}).__setitem__(look(ch), got[look(ch)]))
+
                 def keep(pr):
                     for s in pr["shots"]:
                         for x in (s["description"], s.get("extra", "")):
                             if x in got:
                                 s.setdefault("en", {})[x] = got[x]
-                p = store.update("projects", p["id"], keep)
-            s = next(x for x in p["shots"] if x["id"] == t["shot_id"])
-            c = store.get("characters", s["character_id"])
-            job["prompt"] = prompts.shot_prompt(s, c.get("identity") or c["name"], p["style"])
-        except Exception:  # shot or character gone: keep the prompt made at submit time
+                if p:
+                    p = store.update("projects", p["id"], keep)
+            if kind == "shot":
+                s = next(x for x in p["shots"] if x["id"] == t["shot_id"])
+                c = chars[s["character_id"]]
+                job["prompt"] = prompts.shot_prompt(s, in_english(c, look(c)), p["style"])
+            else:
+                c = chars[t["character_id"]]
+                desc = in_english(c, c["description"])
+                job["prompt"] = (prompts.hero_prompt(desc, c["style"]) if kind == "hero"
+                                 else prompts.view_prompt(t["view"], c["style"], desc))
+        except Exception:  # anything gone or odd: keep the prompt made at submit time
             pass
 
     queue = JobQueue(store.root / "jobs.json", argv_for or (lambda j: engines.build(j, full_cfg)), on_done,
@@ -279,6 +303,16 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             if not c["hero"]:
                 raise HTTPException(400, "เลือกหน้าตัวละครก่อน")
             return {"jobs": [submit(view_job(c, view, int(body.get("seed") or random.randint(1, 99_999)), engine))]}
+
+    @app.put("/api/characters/{cid}/english")
+    def set_english(cid: str, body: dict = Body(...)):
+        """English look text for the image models; allowed after locking (only new images use it)."""
+        c = character(cid)
+        text, en = look(c), (body.get("english") or "").strip()
+
+        def put(ch):
+            ch["en"] = {text: en} if en else {}
+        return store.update("characters", cid, put)
 
     @app.post("/api/characters/{cid}/lock")
     def lock(cid: str):

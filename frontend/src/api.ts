@@ -10,6 +10,7 @@ export type Live = { queue: Queue; ram: { used_gb: number; total_gb: number }; r
 export type Character = {
   id: string; name: string; style: string; description: string; hero: string | null
   hero_candidates: string[]; views: Record<string, string>; refs: string[]; locked: boolean
+  identity?: string; en?: Record<string, string>  // English look text for the image models
 }
 export type Shot = {
   id?: string; character_id: string; size: string; description: string; lighting: string; extra: string

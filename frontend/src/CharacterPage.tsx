@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, img, pendingFor, useEngine, type Character, type Live, type Meta } from './api'
 import { EnginePicker } from './EnginePicker'
 
+const THAI = /[\u0e00-\u0e7f]/
 const VIEW_ORDER = ['threeq', 'side', 'full', 'back']
 
 export default function CharacterPage({ live, meta, onError }: { live: Live | null; meta: Meta; onError: (e: unknown) => void }) {
@@ -90,6 +91,9 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
   const [count, setCount] = useState(4)
   const [seed, setSeed] = useState('')
   const [engine, setEngine] = useEngine(meta)
+  const look = (c.identity || c.description || c.name).trim()
+  const [english, setEnglish] = useState(c.en?.[look] ?? '')
+  useEffect(() => { setEnglish(c.en?.[look] ?? '') }, [c.id, c.en?.[look]])
   const [zoom, setZoom] = useState<string | null>(null)
   const pending = (kind: string, view?: string) => pendingFor(live?.queue, j =>
     j.target?.character_id === c.id && j.target?.kind === kind && (!view || j.target?.view === view))
@@ -144,10 +148,17 @@ function CharacterDetail({ c, live, meta, onError }: { c: Character; live: Live 
         </div>
       </>}
 
-      {!c.locked && <details className="adv"><summary>ปรับละเอียด</summary>
-        <label>จำนวนหน้าตัวละครที่สุ่ม<input type="number" min={1} max={8} value={count} onChange={e => setCount(Number(e.target.value))} /></label>
-        <EnginePicker meta={meta} value={engine} onChange={setEngine} />
-        <label>เลขสุ่ม (seed) — เว้นว่างไว้ได้<input value={seed} onChange={e => setSeed(e.target.value.replace(/\D/g, ''))} /></label>
+      {(!c.locked || THAI.test(look)) && <details className="adv"><summary>ปรับละเอียด</summary>
+        {!c.locked && <>
+          <label>จำนวนหน้าตัวละครที่สุ่ม<input type="number" min={1} max={8} value={count} onChange={e => setCount(Number(e.target.value))} /></label>
+          <EnginePicker meta={meta} value={engine} onChange={setEngine} />
+          <label>เลขสุ่ม (seed) — เว้นว่างไว้ได้<input value={seed} onChange={e => setSeed(e.target.value.replace(/\D/g, ''))} /></label>
+        </>}
+        {THAI.test(look) && <label>คำบรรยายตัวละครภาษาอังกฤษที่ส่งให้โมเดล (แอปแปลให้ตอนสร้างภาพ แก้เองได้ ใช้กับภาพใหม่เท่านั้น)
+          <textarea rows={3} value={english} placeholder="ยังไม่ได้แปล แอปจะแปลให้ตอนสร้างภาพ"
+            onChange={e => setEnglish(e.target.value)}
+            onBlur={() => { if (english !== (c.en?.[look] ?? '')) call('PUT', `/api/characters/${c.id}/english`, { english }) }} />
+        </label>}
       </details>}
       {zoom && <div className="zoom" onClick={() => setZoom(null)}><img src={img(zoom)} alt="" /></div>}
     </div>
