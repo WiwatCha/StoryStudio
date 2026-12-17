@@ -70,10 +70,10 @@ function Videos({ p, live, meta, onError, goBoard, goEdit }: Props & { p: Projec
         <div className="seg small">
           {Object.entries(meta.qualities ?? {}).map(([k, v]) => (
             <button key={k} className={quality === k ? 'on' : ''} onClick={() => setQ(k)}>
-              {v.label} <small>{Math.round(v.frames / 24 * 10) / 10} วิ</small></button>
+              {v.label} <small>{v.size[0]}×{v.size[1]}</small></button>
           ))}
         </div>
-        <span className="muted">ร่างเร็วกว่าราวครึ่งหนึ่ง ใช้ลองท่าทางก่อน แล้วค่อยทำ “จริง” กับช็อตที่ชอบ</span>
+        <span className="muted">ความยาวคลิปตามที่วางไว้ในเรื่อง (ร่างยาวสุด 4 วิ) ร่างเร็วกว่าราวครึ่งหนึ่ง ใช้ลองท่าทางก่อน</span>
       </div>
       {shots.map((s, i) => <ShotVideo key={s.id} p={p} s={s} i={i} meta={meta} onError={onError} jobs={jobsOf(s.id)}
         level={levels[s.id!] ?? 'normal'} setLevel={v => setLevels(l => ({ ...l, [s.id!]: v }))}

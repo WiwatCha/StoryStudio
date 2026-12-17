@@ -78,3 +78,10 @@ def test_render_with_music_subtitles_and_no_metadata(tmp_path):
     assert exporter.leaks(str(tmp_path / "s" / "1.png"), ["PROMPT", "Lavc"]) == []
     assert "สวัสดี" in (tmp_path / "out.srt").read_text()
     assert re.search(r"00:00:00,000 --> 00:00:02,000", (tmp_path / "out.srt").read_text())
+
+
+def test_start_past_clip_is_clamped():
+    s = {"clips": [{"start": 5, "end": None, "duration": 2.0}, {"start": 0.5, "end": 0.2, "duration": 2.0}]}
+    exporter.clamp(s)
+    assert s["clips"][0]["start"] < 2.0 and exporter._lengths(s)[0] > 0
+    assert exporter._lengths(s)[1] > 0

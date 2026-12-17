@@ -31,7 +31,9 @@ function Story({ p, chars, live, meta, onError, goBoard, goChars }: Props & { p:
   const [cids, setCids] = useState<string[]>(p.story?.character_ids?.length ? p.story.character_ids : chars.slice(0, 1).map(c => c.id))
   const [n, setN] = useState(p.story?.n ?? 4)
   const [draft, setDraft] = useState<Draft[] | null>(p.draft ?? null)
-  useEffect(() => { setDraft(p.draft ?? null) }, [p.draft])
+  const draftKey = JSON.stringify(p.draft ?? null)  // reset only when the saved draft really changed
+  useEffect(() => { setDraft(p.draft ?? null) }, [draftKey])  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!cids.length && !p.story?.character_ids?.length && chars.length) setCids([chars[0].id]) }, [chars.length])  // eslint-disable-line react-hooks/exhaustive-deps
   const planning = activeJobs(live?.queue, j => j.target?.kind === 'plan' && j.target?.project_id === p.id)[0]
   const failed = [...(live?.queue.jobs ?? [])].reverse().find(j => j.target?.kind === 'plan' && j.target?.project_id === p.id
     && j.status === 'failed' && (j.finished ?? 0) > Date.now() / 1000 - 900)

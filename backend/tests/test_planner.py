@@ -76,3 +76,21 @@ def test_messages_name_characters_and_count():
     m = planner.messages("ไอเดีย", [{"name": "มายด์", "look": "young woman"}], 3, "9:16")
     text = m[0]["content"] + m[1]["content"]
     assert "มายด์" in text and "3" in text and "vertical" in text
+
+
+def test_parse_matches_names_loosely_and_single_character():
+    out = planner.parse(json.dumps([shot(character=" มายด์ (young woman) ")]), NAMES, 1)
+    assert out[0]["character"] == "มายด์"
+    assert planner.parse(json.dumps([shot(character="Mind")]), ["มายด์"], 1)[0]["character"] == "มายด์"
+    assert planner.parse(json.dumps([shot(character="ต้น")]), ["Ton", "ต้น"], 1)[0]["character"] == "ต้น"
+
+
+def test_run_unloads_a_leftover_model():
+    class Lms(FakeLms):
+        def __call__(self, argv, **kw):
+            r = super().__call__(argv, **kw)
+            r.stdout = "studio-planner  loaded" if argv[1] == "ps" else ""
+            return r
+    lms = Lms()
+    planner.run(CFG, REQ, chat=lambda u, b: json.dumps([shot()], ensure_ascii=False), lms=lms)
+    assert lms.calls[-1][0] == "unload"

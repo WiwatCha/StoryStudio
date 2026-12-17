@@ -110,15 +110,15 @@ def test_video_job_sizes_frames_and_take(c):
     pid, p, _ = shots_with_keyframes(c)
     s = p["shots"][0]
     j = c.post(f"/api/projects/{pid}/shots/{s['id']}/video", json={"quality": "draft", "level": "still"}).json()["jobs"][0]
-    assert (j["engine"], j["width"], j["height"], j["frames"]) == ("ltx", 512, 320, 49)
+    assert (j["engine"], j["width"], j["height"], j["frames"]) == ("ltx", 512, 320, 73)  # planned 3 s
     assert j["output"].endswith(".mp4") and j["image"].endswith(s["chosen"])
     assert "push" in j["prompt"].lower() and "She smiles slowly" in j["prompt"]
     j2 = c.post(f"/api/projects/{pid}/shots/{s['id']}/video", json={"quality": "final"}).json()["jobs"][0]
-    assert (j2["width"], j2["height"], j2["frames"]) == (768, 448, 97)
+    assert (j2["width"], j2["height"], j2["frames"]) == (768, 448, 73)
     idle(c)
     s = c.get(f"/api/projects/{pid}").json()["shots"][0]
     assert len(s["takes"]) == 2 and s["take"] == s["takes"][0]["path"]
-    assert s["takes"][0]["quality"] == "draft" and s["takes"][0]["frames"] == 49
+    assert s["takes"][0]["quality"] == "draft" and s["takes"][0]["frames"] == 73
     r = c.put(f"/api/projects/{pid}/shots/{s['id']}/take", json={"path": s["takes"][1]["path"]})
     assert r.json()["shots"][0]["take"] == s["takes"][1]["path"]
     assert c.put(f"/api/projects/{pid}/shots/{s['id']}/take", json={"path": "nope.mp4"}).status_code == 400
@@ -144,7 +144,7 @@ def test_video_end_anchor_and_extend_argv(c):
     assert j["end_image"].endswith(b["chosen"])
     cfg = {"ltx_bin": "ltx", "ltx_model": "m"}
     av = engines.build({**j, "image": "start.png", "end_image": "end.png"}, cfg)
-    assert av[av.index("end.png") + 1:av.index("end.png") + 3] == ["48", "1.0"]
+    assert av[av.index("end.png") + 1:av.index("end.png") + 3] == ["72", "1.0"]
     assert "--low-ram" in av and "--distilled" in av
     idle(c)
     take = c.get(f"/api/projects/{pid}").json()["shots"][0]["takes"][0]
@@ -154,7 +154,7 @@ def test_video_end_anchor_and_extend_argv(c):
     assert "--low-ram" in ev and ev[ev.index("--video") + 1] == "src.mp4"
     idle(c)
     takes = c.get(f"/api/projects/{pid}").json()["shots"][0]["takes"]
-    assert takes[-1]["frames"] == 49 + 48 and takes[-1]["quality"] == "draft"
+    assert takes[-1]["frames"] == 73 + 48 and takes[-1]["quality"] == "draft"
 
 
 def test_motion_edit_and_thai_motion_translated(c):
@@ -199,3 +199,24 @@ def test_export_refuses_shots_without_take(c):
     pid, p, _ = shots_with_keyframes(c)
     r = c.post(f"/api/projects/{pid}/export")
     assert r.status_code == 400 and "ช็อต 1" in r.json()["detail"]
+
+
+def test_frames_follow_planned_duration():
+    from studio.app import frames_for
+    assert frames_for(4, "final") == 97 and frames_for(8, "final") == 193 and frames_for(1, "final") == 49
+    assert frames_for(8, "draft") == 97 and frames_for(None, "draft") == 97
+
+
+def test_bad_trims_rejected_and_double_export_refused(c):
+    pid, p, _ = shots_with_keyframes(c)
+    sid = p["shots"][0]["id"]
+    e = c.put(f"/api/projects/{pid}/edit", json={"trims": {sid: [2, 1]}}).json()["edit"]
+    assert e["trims"][sid] == [2.0, None]
+    assert c.put(f"/api/projects/{pid}/edit", json={"trims": "x"}).status_code == 400
+    for s in p["shots"]:
+        c.post(f"/api/projects/{pid}/shots/{s['id']}/video", json={"quality": "draft"})
+    idle(c)
+    c.app_ref.state.queue.argv_for = lambda j: [sys.executable, FAKE, "--out", j["output"], "--sleep", "1"]
+    a = c.post(f"/api/projects/{pid}/export")
+    b = c.post(f"/api/projects/{pid}/export")
+    assert a.status_code == 200 and b.status_code == 409

@@ -6,6 +6,7 @@ Standard library only, so the queue can run this file directly.
 """
 import json
 import re
+import signal
 import subprocess
 import sys
 import urllib.request
@@ -59,6 +60,18 @@ def _json_part(text: str):
     return data
 
 
+def _key(name: str) -> str:
+    return re.sub(r"\s+", "", re.sub(r"\(.*\)\s*$", "", name)).casefold()
+
+
+def _match(who: str, names: list[str]) -> str | None:
+    """Small models write "Mind" for มายด์ or copy "มายด์ (young woman)": match loosely; one character takes all."""
+    if len(names) == 1:
+        return names[0]
+    found = [n for n in names if _key(n) == _key(who)]
+    return found[0] if found else None
+
+
 def parse(text: str, names: list[str], n: int) -> list[dict]:
     data = _json_part(text)
     if len(data) != n:
@@ -67,12 +80,9 @@ def parse(text: str, names: list[str], n: int) -> list[dict]:
     for i, s in enumerate(data, 1):
         if not isinstance(s, dict):
             raise ValueError(f"ช็อต {i} ไม่ถูกต้อง")
-        who = str(s.get("character", "")).strip()
-        if who not in names:
-            if len(names) == 1 and not who:
-                who = names[0]
-            else:
-                raise ValueError(f"ช็อต {i}: ไม่รู้จักตัวละคร “{who}”")
+        who = _match(str(s.get("character", "")), names)
+        if who is None:
+            raise ValueError(f"ช็อต {i}: ไม่รู้จักตัวละคร “{s.get('character', '')}”")
         desc, en = str(s.get("description") or "").strip(), str(s.get("en") or "").strip()
         if not (desc or en):
             raise ValueError(f"ช็อต {i} ไม่มีคำบรรยาย")
@@ -108,8 +118,8 @@ def run(cfg: dict, req: dict, chat=_http_chat, lms=subprocess.run) -> list[dict]
     msgs = messages(req["idea"], req["characters"], n, req.get("aspect", "16:9"))
     loaded_here = False
     try:
+        loaded_here = True  # set first: a load that fails halfway still gets unloaded; a leftover goes too
         if IDENT not in (call("ps").stdout or ""):
-            loaded_here = True  # set first: a load that fails halfway still gets unloaded
             call("load", model, "--identifier", IDENT, "-c", "8192", "-y")
         err = None
         for _ in range(2):  # one retry, telling the model what was wrong
@@ -136,7 +146,12 @@ def run(cfg: dict, req: dict, chat=_http_chat, lms=subprocess.run) -> list[dict]
                 pass
 
 
+def _stop(signum, frame):
+    raise SystemExit(1)  # cancelled from the queue: run the finally that unloads the model
+
+
 def main(argv: list[str]) -> int:
+    signal.signal(signal.SIGTERM, _stop)
     src, out = argv[1], argv[2]
     job = json.loads(open(src, encoding="utf-8").read())
     print("วางช็อตด้วย", job["cfg"].get("plan_model") or job["cfg"]["translate_model"], flush=True)

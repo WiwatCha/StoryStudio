@@ -27,7 +27,15 @@ from .store import Store
 APP_DIR = Path(__file__).resolve().parents[2]
 HERO_SIZE, VIEW_SIZE, SHOT_SIZE = (1024, 1024), (768, 1024), (1024, 576)
 QUALITY = {"draft": (512, 320, 49, "ร่าง"), "final": (768, 448, 97, "จริง")}  # 16:9; 9:16 swaps width and height
-EXTEND_LATENTS = 6  # ltx extend adds 8 frames per latent: 48 frames, 2 seconds
+EXTEND_LATENTS = 6
+
+
+def frames_for(seconds, quality: str) -> int:
+    """LTX frame count (8k+1 at 24 fps) for a planned shot length; drafts stop at 4 s to stay quick."""
+    lo, hi = (49, 193) if quality == "final" else (25, 97)
+    n = 8 * round(float(seconds or 4) * 24 / 8) + 1
+    return max(lo, min(n, hi))
+  # ltx extend adds 8 frames per latent: 48 frames, 2 seconds
 EDIT_DEFAULTS = {"order": [], "trims": {}, "xfade": 0.3, "subs": {}, "burn": True, "music": None, "music_vol": 0.25,
                  "keep_audio": True, "strip": True}
 SHEET_SEED, SHOT_SEED = 201, 301
@@ -573,7 +581,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             raise HTTPException(400, f"เลือกภาพของช็อต {n_shot} ในสตอรีบอร์ดก่อน")
         if quality not in QUALITY or level not in prompts.LEVELS:
             raise HTTPException(400, "คุณภาพหรือระดับการเคลื่อนไหวไม่ถูกต้อง")
-        w, h, frames, qlabel = QUALITY[quality]
+        w, h, _, qlabel = QUALITY[quality]
+        frames = frames_for(s.get("duration"), quality)
         if p.get("aspect") == "9:16":
             w, h = h, w
         c = character(s["character_id"])
@@ -643,8 +652,16 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         if "music_vol" in e:
             e["music_vol"] = max(0.0, min(float(e["music_vol"]), 1.5))
         if "trims" in e:
-            e["trims"] = {k: [max(0.0, float(v[0] or 0)), (float(v[1]) if v[1] else None)]
-                          for k, v in (e["trims"] or {}).items()}
+            try:
+                e["trims"] = {str(k): [max(0.0, float(v[0] or 0)), (float(v[1]) if v[1] else None)]
+                              for k, v in (e["trims"] or {}).items()}
+            except (AttributeError, TypeError, ValueError, IndexError):
+                raise HTTPException(400, "ช่วงตัดคลิปไม่ถูกต้อง")
+            for v in e["trims"].values():
+                if v[1] is not None and v[1] <= v[0] + 0.1:
+                    v[1] = None  # an end before the start means "to the end of the clip"
+        if not isinstance(e.get("subs", {}), dict) or not isinstance(e.get("order", []), list):
+            raise HTTPException(400, "ข้อมูลตัดต่อไม่ถูกต้อง")
         if body.get("music") is None and "music" in body:
             e["music"] = None
         return store.update("projects", pid, lambda pr: pr.update(edit={**EDIT_DEFAULTS, **pr.get("edit", {}), **e}))
@@ -673,12 +690,15 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             p = project(pid)
             if not p["shots"]:
                 raise HTTPException(400, "ยังไม่มีช็อต")
+            if any((j.get("target") or {}).get("kind") == "export" and j["target"].get("project_id") == pid
+                   for j in queue.snapshot()["jobs"] if j["status"] in ("queued", "running")):
+                raise HTTPException(409, "กำลังส่งออกเรื่องนี้อยู่แล้ว")
             e = {**EDIT_DEFAULTS, **(p.get("edit") or {})}
             ids = [s["id"] for s in p["shots"]]
             order = [i for i in e["order"] if i in ids] + [i for i in ids if i not in e["order"]]
             clips, subs, stills, prov, needles = [], [], [], [], []
             big = False
-            stamp = time.strftime("%Y%m%d-%H%M%S")
+            stamp = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
             root = store.root / "projects" / pid / "exports"
             folder = root / stamp
             name = re.sub(r"[^\w\u0e00-\u0e7f -]", "", p["name"]).strip() or "story"

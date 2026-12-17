@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 FONT = "Thonburi"  # macOS Thai font that libass finds
@@ -59,6 +60,15 @@ def _lengths(spec: dict) -> list[float]:
     return [(c["end"] if c.get("end") else c["duration"]) - (c.get("start") or 0) for c in spec["clips"]]
 
 
+def clamp(spec: dict) -> None:
+    """Trims that fall outside a clip (e.g. set on a longer take) shrink to fit; at least 0.2 s stays."""
+    for c in spec["clips"]:
+        d = c["duration"]
+        c["start"] = min(max(c.get("start") or 0, 0), max(d - 0.2, 0))
+        if c.get("end") is not None and not (c["start"] + 0.2 <= c["end"] <= d):
+            c["end"] = None
+
+
 def strip_flags() -> list[str]:
     return ["-map_metadata", "-1", "-map_chapters", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact",
             "-flags:a", "+bitexact", "-bsf:v", "filter_units=remove_types=6",  # x264 settings SEI
@@ -104,7 +114,7 @@ def command(spec: dict) -> list[str]:
         f.append("".join(f"[v{i}][a{i}]" for i in range(len(clips))) + f"concat=n={len(clips)}:v=1:a=1[vj][aj]")
     if spec.get("burn") and any((t or "").strip() for t in spec.get("subs") or []):
         size = max(14, round(18 * 288 / 320))  # libass scales from a 288-line canvas
-        f.append(f"[vj]subtitles=filename={_esc(spec['srt'])}:force_style='FontName={FONT},FontSize={size},"
+        f.append(f"[vj]subtitles=filename={_esc(spec.get('srt_filter') or spec['srt'])}:force_style='FontName={FONT},FontSize={size},"
                  f"Outline=1.6,Shadow=0,MarginV=22'[vf]")
     else:
         f.append("[vj]null[vf]")
@@ -126,8 +136,11 @@ def command(spec: dict) -> list[str]:
 
 
 def leaks(path: str, needles: list[str]) -> list[str]:
+    """Long needles anywhere; short ones (Lavf...) only where tags live: the header (moov is at the front with
+    +faststart) and the tail, so random bytes in the picture data cannot match by chance."""
     data = Path(path).read_bytes()
-    return [n for n in needles if n and n.encode("utf-8") in data]
+    ends = data[:262_144] + data[-65_536:]
+    return [n for n in needles if n and n.encode("utf-8") in (data if len(n) >= 8 else ends)]
 
 
 def main(argv: list[str]) -> int:
@@ -137,8 +150,7 @@ def main(argv: list[str]) -> int:
             print(f"ช็อต {c['shot']}: ไม่พบไฟล์วิดีโอที่เลือกไว้ ({Path(c['path']).name})", flush=True)
             return 1
         c["duration"], c["audio"] = probe(c["path"])
-        if c.get("end") and c["end"] > c["duration"]:
-            c["end"] = c["duration"]
+    clamp(spec)
     if spec.get("music") and not Path(spec["music"]).exists():
         print("ไม่พบไฟล์เพลง", flush=True)
         return 1
@@ -151,6 +163,9 @@ def main(argv: list[str]) -> int:
     if any((t or "").strip() for t in subs):
         Path(spec["srt"]).write_text(srt([(a, b, subs[i] if i < len(subs) else "") for i, (a, b) in
                                           enumerate(places)]), encoding="utf-8")
+        safe = Path(tempfile.mkdtemp()) / "subs.srt"  # a plain path for the filtergraph (no quotes or colons)
+        shutil.copy(spec["srt"], safe)
+        spec["srt_filter"] = str(safe)
     print(f"ตัดต่อ {len(spec['clips'])} ช็อต ยาว {sum(lens) - x * (len(lens) - 1):.1f} วินาที", flush=True)
     r = subprocess.run(command(spec))
     if r.returncode != 0 or not out.exists():
@@ -168,7 +183,8 @@ def main(argv: list[str]) -> int:
         needles = list(spec.get("needles") or []) + ["Lavf", "Lavc", "x264 - core"]
         bad = leaks(str(out), needles) + [n for s in spec.get("stills") or [] for n in leaks(s["dst"], needles)]
         if bad:
-            print("ยังพบข้อมูลในไฟล์: " + ", ".join(sorted(set(bad))), flush=True)
+            out.unlink(missing_ok=True)
+            print("ยังพบข้อมูลในไฟล์ จึงไม่บันทึกไฟล์นี้: " + ", ".join(sorted(set(bad))), flush=True)
             return 1
         print("ตรวจแล้ว ไม่มี metadata ในไฟล์", flush=True)
     return 0
