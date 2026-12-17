@@ -43,8 +43,8 @@ export default function App() {
   useEffect(() => { api<Meta>('GET', '/api/meta').then(setMeta).catch(onError) }, [onError])
   useEffect(() => {
     Promise.all([api<Character[]>('GET', '/api/characters'), api<Project[]>('GET', '/api/projects')])
-      .then(([c, p]) => setStep(journeyStep(c, p))).catch(() => {})
-  }, [rev])
+      .then(([c, p]) => setStep(journeyStep(c, p, pid ?? undefined))).catch(() => {})
+  }, [rev, pid])
 
   return (
     <div className="app">

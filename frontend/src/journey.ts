@@ -44,11 +44,12 @@ export function shotEstimate(shots: number, perShot: number, avg: Record<string,
 }
 
 /** Furthest step reached: 1 character, 2 story, 3 storyboard, 4 video, 5 edit, 6 exported. */
-export function journeyStep(chars: CharLike[], stories: StoryLike[]): number {
+export function journeyStep(chars: CharLike[], stories: StoryLike[], open?: string): number {
   if (!chars.some(c => c.locked)) return 1
   const best = (s: StoryLike) => !s.shots.length ? 2 : !s.shots.every(x => x.chosen) ? 3
     : !s.shots.every(x => x.take) ? 4 : s.exports?.length ? 6 : 5
-  return Math.max(2, ...stories.map(best))
+  const here = stories.filter(s => (s as { id?: string }).id === open)  // the story on screen, else the furthest one
+  return Math.max(2, ...(here.length ? here : stories).map(best))
 }
 
 /** Seconds for `clips` LTX clips; a draft clip (49 frames, smaller) takes about half of a final one. */

@@ -79,3 +79,11 @@ test('clipLength reads frames at 24 fps and applies a trim', () => {
   assert.equal(clipLength(97, [1, 3]), 2)
   assert.equal(clipLength(49, [0.5, null]), 49 / 24 - 0.5)
 })
+
+test('step bar follows the open story when there is one', () => {
+  const L = [{ locked: true }]
+  const done = { id: 'a', shots: [{ chosen: 'x', take: 'y' }], exports: [{}] }
+  const fresh = { id: 'b', shots: [] }
+  assert.equal(journeyStep(L, [done, fresh], 'b'), 2)
+  assert.equal(journeyStep(L, [done, fresh], 'zz'), 6)
+})
