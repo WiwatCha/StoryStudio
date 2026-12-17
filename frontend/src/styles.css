@@ -198,3 +198,9 @@ label.inline .num { width: 64px; }
 .atake { display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 10px; }
 .atake.on { background: var(--okbg); }
 .voice-shot video.key { width: 240px; border-radius: 10px; }
+
+.engine-pick { flex-wrap: wrap; }
+details.explain summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+details.explain .explain-body { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; max-width: 720px; font-size: 14px; }
+details.explain .explain-body p { margin: 6px 0; }
+p.warn-text.hint { display: block; margin-left: 26px; }

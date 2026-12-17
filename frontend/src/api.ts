@@ -14,8 +14,9 @@ export type Character = {
   voice?: Voice
 }
 export type Voice = { mode?: 'design' | 'clone'; instruct?: string; ref?: string | null; preview?: string | null }
-export type LineTake = { path: string; seed: number; seconds: number }
-export type Line = { id?: string; speaker: string; lang: string; text: string; offset: number; takes?: LineTake[]; take?: string | null }
+export type LineTake = { path: string; seed: number; seconds: number; engine?: string; emotion?: string | null }
+export type Line = { id?: string; speaker: string; lang: string; text: string; offset: number; takes?: LineTake[]; take?: string | null
+  engine?: string | null; emotion?: string | null }
 export type Take = { path: string; seed: number; quality: string; level: string; frames: number; extended?: boolean }
 export type Shot = {
   id?: string; character_id: string; size: string; description: string; lighting: string; extra: string
@@ -27,13 +28,14 @@ export type Shot = {
 export type Draft = { id?: string; character_id: string; size: string; description: string; en: string; lighting: string; camera: string; motion: string; duration: number }
 export type Edit = {
   order: string[]; trims: Record<string, [number, number | null]>; xfade: number; subs: Record<string, string>
-  burn: boolean; music: string | null; music_vol: number; keep_audio: boolean; strip: boolean
+  burn: boolean; music: string | null; music_vol: number; keep_audio: boolean; strip: boolean; higgs_credit?: boolean
 }
 export type Project = {
   id: string; name: string; style: string; shots: Shot[]; aspect?: string
   story?: { idea: string; character_ids: string[]; n: number }; draft?: Draft[] | null; edit?: Edit
   exports?: { path: string; folder: string; created: number }[]
   narrator?: { instruct: string; preview?: string | null }
+  voice_engine?: string
 }
 export type Meta = {
   sizes: Record<string, string>; lighting: Record<string, string>
@@ -42,6 +44,7 @@ export type Meta = {
   cameras?: Record<string, string>; levels?: Record<string, string>
   qualities?: Record<string, { label: string; frames: number; size: [number, number] }>
   langs?: Record<string, string>; voice_presets?: Record<string, string>
+  higgs_emotions?: string[]; tts_engines?: Record<string, { installed: boolean }>
 }
 
 /** Image model for sheet views and keyframes, remembered in this browser. */

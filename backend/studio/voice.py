@@ -10,8 +10,15 @@ import wave
 
 
 def request(job: dict) -> dict:
-    """Keyword arguments for VoxCPM2: a clone uses the reference clip alone (tested better than adding a
-    description); otherwise the description designs the voice."""
+    """Keyword arguments for the model. VoxCPM2: a clone uses the reference clip alone (tested better than adding a
+    description); otherwise the description designs the voice. Higgs: always a clone (clip + its transcript)."""
+    if job.get("engine") == "higgs":
+        out = {"text": job["text"], "ref_audio": job["ref_audio"], "seed": int(job.get("seed") or 0),
+               "temperature": 1.0, "max_new_tokens": 2048}
+        if job.get("ref_text"):
+            out["ref_text"] = job["ref_text"]
+        return {k: out[k] for k in ("text", "ref_audio", "ref_text", "seed", "temperature", "max_new_tokens")
+                if k in out}
     out = {"text": job["text"], "seed": int(job.get("seed") or 0)}
     if job.get("ref_audio"):
         out["ref_audio"] = job["ref_audio"]
@@ -28,14 +35,29 @@ def wav_seconds(path: str) -> float:
         return 0.0
 
 
+def transcribe(path: str, whisper: str, cache: str | None) -> str:
+    """Higgs needs the words of its reference clip; Whisper writes them once, cached next to the clip."""
+    from mlx_audio.stt.utils import load as load_stt
+    t = time.time()
+    text = load_stt(whisper).generate(path).text.strip()
+    print(f"ถอดคำจากคลิปต้นแบบ {time.time() - t:.1f} วิ", flush=True)
+    if cache and text:
+        with open(cache, "w", encoding="utf-8") as f:
+            f.write(text)
+    return text
+
+
 def main(argv: list[str]) -> int:
     job = json.load(open(argv[1], encoding="utf-8"))
     kw = request(job)
-    seed = kw.pop("seed")
     import mlx.core as mx
     import numpy as np
     from mlx_audio.tts.utils import load
 
+    if job.get("engine") == "higgs" and not kw.get("ref_text"):
+        kw["ref_text"] = transcribe(job["ref_audio"], job["whisper"], job.get("transcript_cache"))
+        mx.clear_cache()
+    seed = kw["seed"] if job.get("engine") == "higgs" else kw.pop("seed")
     t = time.time()
     model = load(job["model"])
     print(f"โหลดโมเดลเสียง {time.time() - t:.1f} วิ", flush=True)

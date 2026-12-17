@@ -35,6 +35,10 @@ VOICE_PRESETS = {  # VoxCPM2 voice design reads English descriptions
     "เด็ก": "A cheerful child's voice, light and playful",
 }
 NARRATOR = VOICE_PRESETS["หญิงสาว อบอุ่น"]
+HIGGS_EMOTIONS = ("affection", "amusement", "anger", "arousal", "awe", "bitterness", "confusion", "contemplation",
+                  "contentment", "determination", "disgust", "elation", "enthusiasm", "fear", "helplessness",
+                  "longing", "pride", "relief", "sadness", "shame", "surprise")
+HIGGS_CREDIT = "This audio was created with Boson AI's Higgs Audio — https://www.boson.ai/higgs-audio"
 PREVIEW_TEXT = {"th": "สวัสดี นี่คือเสียงของฉัน ยินดีที่ได้เล่าเรื่องนี้ให้ฟัง",
                 "en": "Hello, this is my voice. I'm glad to tell you this story."}
 QUALITY = {"draft": (512, 320, 49, "ร่าง"), "final": (768, 448, 97, "จริง")}  # 16:9; 9:16 swaps width and height
@@ -47,7 +51,7 @@ def frames_for(seconds, quality: str) -> int:
     n = 8 * round(float(seconds or 4) * 24 / 8) + 1
     return max(lo, min(n, hi))
   # ltx extend adds 8 frames per latent: 48 frames, 2 seconds
-EDIT_DEFAULTS = {"order": [], "trims": {}, "xfade": 0.3, "subs": {}, "burn": True, "music": None, "music_vol": 0.25,
+EDIT_DEFAULTS = {"higgs_credit": True, "order": [], "trims": {}, "xfade": 0.3, "subs": {}, "burn": True, "music": None, "music_vol": 0.25,
                  "keep_audio": True, "strip": True}
 SHEET_SEED, SHOT_SEED = 201, 301
 
@@ -100,11 +104,14 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             store.update("projects", t["project_id"], addt)
         elif t.get("kind") == "voice_preview":
             if t.get("character_id"):
-                store.update("characters", t["character_id"], lambda c: c.setdefault("voice", {}).update(preview=rel))
+                store.update("characters", t["character_id"], lambda c: c.setdefault("voice", {}).update(
+                    preview=rel, preview_text=job["prompt"]))
             else:
-                store.update("projects", t["project_id"], lambda p: p.setdefault("narrator", {}).update(preview=rel))
+                store.update("projects", t["project_id"], lambda p: p.setdefault("narrator", {}).update(
+                    preview=rel, preview_text=job["prompt"]))
         elif t.get("kind") == "line":
-            take = {"path": rel, "seed": job["seed"], "seconds": voice.wav_seconds(job["output"])}
+            take = {"path": rel, "seed": job["seed"], "seconds": voice.wav_seconds(job["output"]),
+                    "engine": t.get("engine", "voxcpm"), "emotion": t.get("emotion")}
 
             def addl(p):
                 for s in p["shots"]:
@@ -292,7 +299,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 "cameras": {k: v[0] for k, v in prompts.CAMERAS.items()},
                 "levels": {k: v[0] for k, v in prompts.LEVELS.items()},
                 "qualities": {k: {"label": v[3], "frames": v[2], "size": [v[0], v[1]]} for k, v in QUALITY.items()},
-                "langs": LANGS, "voice_presets": VOICE_PRESETS}
+                "langs": LANGS, "voice_presets": VOICE_PRESETS, "higgs_emotions": list(HIGGS_EMOTIONS),
+                "tts_engines": {e: {"installed": installed(e)} for e in ("voxcpm", "higgs")}}
 
     @app.get("/api/queue")
     def get_queue():
@@ -452,7 +460,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             raise HTTPException(400, "สัดส่วนภาพต้องเป็น 16:9 หรือ 9:16")
         return store.new("projects", name=body["name"].strip(), style=body["style"], aspect=aspect, shots=[],
                          story={"idea": "", "character_ids": [], "n": 6}, draft=None, edit=dict(EDIT_DEFAULTS),
-                         exports=[], narrator={"instruct": NARRATOR, "preview": None})
+                         exports=[], narrator={"instruct": NARRATOR, "preview": None}, voice_engine="voxcpm")
 
     @app.put("/api/projects/{pid}/shots")
     def put_shots(pid: str, shots: list[dict] = Body(...)):
@@ -714,17 +722,37 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         return set_shot(pid, sid, motion=(body.get("motion") or "").strip(), camera=cam)
 
     # ---------- voice-over (VoxCPM2) ----------
-    def tts_job(text: str, how: dict, folder: Path, stem: str, seed: int, label: str, target: dict) -> dict:
+    def installed(engine: str) -> bool:
+        return Path(full_cfg["higgs_model" if engine == "higgs" else "tts_model"]).exists()
+
+    def tts_job(text: str, how: dict, folder: Path, stem: str, seed: int, label: str, target: dict,
+                engine: str = "voxcpm") -> dict:
         folder.mkdir(parents=True, exist_ok=True)
         seed, out = free_output(folder, stem, seed, ".wav")
-        req = {"model": full_cfg["tts_model"], "text": text, "seed": seed, "output": out, **how}
+        req = {"engine": engine, "model": full_cfg["higgs_model" if engine == "higgs" else "tts_model"],
+               "text": text, "seed": seed, "output": out, **how}
+        if engine == "higgs":
+            req["whisper"] = full_cfg["whisper_model"]
         inp = Path(out).with_suffix(".in.json")
         inp.write_text(json.dumps(req, ensure_ascii=False))
         return queue.submit({"engine": "tts", "input": str(inp), "output": out, "prompt": text, "seed": seed,
                              "label": label, "target": target})
 
-    def voice_of(p: dict, speaker: str) -> dict:
-        """How a speaker sounds: the narrator's description, or a character's clip or description."""
+    def voice_of(p: dict, speaker: str, engine: str = "voxcpm") -> dict:
+        """How a speaker sounds: the narrator's description, or a character's clip or description. Higgs cannot
+        design voices, so it clones: the character's clip, or the sample VoxCPM2 made for a designed voice."""
+        if engine == "higgs":
+            v = (p.get("narrator") or {}) if speaker == "narrator" else (character(speaker).get("voice") or {})
+            if speaker != "narrator" and v.get("mode") == "clone" and v.get("ref"):
+                ref = Path(store.abs(v["ref"]))
+                cache = ref.with_suffix(".txt")
+                if cache.exists() and cache.read_text(encoding="utf-8").strip():
+                    return {"ref_audio": str(ref), "ref_text": cache.read_text(encoding="utf-8").strip()}
+                return {"ref_audio": str(ref), "transcript_cache": str(cache)}
+            if not v.get("preview") or not Path(store.abs(v["preview"])).exists():
+                who = "ผู้บรรยาย" if speaker == "narrator" else character(speaker)["name"]
+                raise HTTPException(400, f"กด “ฟังตัวอย่าง” เสียง{who}ก่อน: Higgs ใช้ตัวอย่างนั้นเป็นต้นแบบเสียง")
+            return {"ref_audio": store.abs(v["preview"]), "ref_text": v.get("preview_text") or PREVIEW_TEXT["th"]}
         if speaker == "narrator":
             return {"instruct": (p.get("narrator") or {}).get("instruct") or NARRATOR}
         v = character(speaker).get("voice") or {}
@@ -775,6 +803,14 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         ins = (body.get("instruct") or "").strip() or NARRATOR
         return store.update("projects", pid, lambda p: p.update(narrator={"instruct": ins, "preview": None}))
 
+    @app.put("/api/projects/{pid}/voice_engine")
+    def put_voice_engine(pid: str, body: dict = Body(...)):
+        project(pid)
+        e = body.get("engine")
+        if e not in ("voxcpm", "higgs") or not installed(e):
+            raise HTTPException(400, "เครื่องนี้ยังไม่ได้ติดตั้งโมเดลเสียงนี้" if e == "higgs" else "ไม่รู้จักโมเดลเสียงนี้")
+        return store.update("projects", pid, lambda p: p.update(voice_engine=e))
+
     @app.post("/api/projects/{pid}/narrator/preview")
     def preview_narrator(pid: str, body: dict = Body(default={})):
         p = project(pid)
@@ -793,6 +829,10 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 raise HTTPException(400, "ผู้พูดต้องเป็นผู้บรรยายหรือตัวละคร")
             if ln.get("lang") not in LANGS:
                 raise HTTPException(400, "ภาษาต้องเป็น ไทย อังกฤษ ญี่ปุ่น หรือจีน")
+            if ln.get("engine") not in (None, "", "voxcpm", "higgs"):
+                raise HTTPException(400, "ไม่รู้จักโมเดลเสียงนี้")
+            if ln.get("emotion") not in (None, "") and ln.get("emotion") not in HIGGS_EMOTIONS:
+                raise HTTPException(400, "ไม่รู้จักอารมณ์นี้")
             try:
                 float(ln.get("offset") if ln.get("offset") is not None else 0)
             except (TypeError, ValueError):
@@ -809,7 +849,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                     text = (ln.get("text") or "").strip()
                     same = prev.get("text") == text and prev.get("speaker") == ln["speaker"]
                     new.append({"id": prev.get("id") or uuid.uuid4().hex[:6], "speaker": ln["speaker"],
-                                "lang": ln["lang"], "text": text,
+                                "lang": ln["lang"], "text": text, "engine": ln.get("engine") or None,
+                                "emotion": ln.get("emotion") or None,
                                 "offset": max(0.0, min(float(ln.get("offset") if ln.get("offset") is not None
                                                              else 0.3), 30.0)),
                                 # a changed text or speaker makes the old takes wrong: start again
@@ -821,12 +862,18 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
     def line_job(p: dict, s: dict, ln: dict, seed: int) -> dict:
         if not ln["text"]:
             raise HTTPException(400, "บรรทัดนี้ยังไม่มีข้อความ")
+        engine = ln.get("engine") or p.get("voice_engine") or "voxcpm"
+        if not installed(engine):
+            raise HTTPException(400, "เครื่องนี้ยังไม่ได้ติดตั้งโมเดลเสียง Higgs เลือก VoxCPM2 แทน")
         n = p["shots"].index(s) + 1
         who = "ผู้บรรยาย" if ln["speaker"] == "narrator" else character(ln["speaker"])["name"]
-        return tts_job(ln["text"], voice_of(p, ln["speaker"]), store.root / "projects" / p["id"] / "shots" / s["id"],
-                       f"line_{ln['id']}", seed, f"ช็อต {n} · เสียง{who}",
+        emo = ln.get("emotion") if engine == "higgs" else None
+        text = f"<|emotion:{emo}|>{ln['text']}" if emo else ln["text"]
+        return tts_job(text, voice_of(p, ln["speaker"], engine),
+                       store.root / "projects" / p["id"] / "shots" / s["id"], f"line_{ln['id']}", seed,
+                       f"ช็อต {n} · เสียง{who}" + (" · Higgs" if engine == "higgs" else ""),
                        {"kind": "line", "project_id": p["id"], "shot_id": s["id"], "line_id": ln["id"],
-                        "text": ln["text"], "speaker": ln["speaker"]})
+                        "text": ln["text"], "speaker": ln["speaker"], "engine": engine, "emotion": emo}, engine)
 
     def line_of(s: dict, lid: str) -> dict:
         ln = next((x for x in s.get("lines", []) if x["id"] == lid), None)
@@ -923,6 +970,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             ids = [s["id"] for s in p["shots"]]
             order = [i for i in e["order"] if i in ids] + [i for i in ids if i not in e["order"]]
             clips, subs, stills, prov, needles, voices = [], [], [], [], [], []
+            higgs_used = False
             big = False
             stamp = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
             root = store.root / "projects" / pid / "exports"
@@ -939,6 +987,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 for ln in s.get("lines", []):
                     if ln.get("take") and Path(store.abs(ln["take"])).exists():
                         voices.append({"path": store.abs(ln["take"]), "clip": len(clips), "offset": ln["offset"]})
+                        t = next((x for x in ln.get("takes", []) if x["path"] == ln["take"]), {})
+                        higgs_used = higgs_used or t.get("engine") == "higgs"
                 clips.append({"shot": n, "path": store.abs(s["take"]), "start": trim[0] or 0, "end": trim[1]})
                 subs.append((e["subs"] or {}).get(sid, ""))
                 if s.get("chosen"):
@@ -947,7 +997,9 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 needles += [x[:24] for x in (tside.get("prompt"), kside.get("prompt")) if x and len(x) >= 12]
                 prov.append({"shot": n, "description": s["description"], "en": s.get("en"), "motion": s.get("motion"),
                              "camera": s.get("camera"), "keyframe": {"path": s.get("chosen"), **kside},
-                             "lines": [{k: ln.get(k) for k in ("speaker", "lang", "text", "offset", "take")}
+                             "lines": [{**{k: ln.get(k) for k in ("speaker", "lang", "text", "offset", "take")},
+                                        "engine": next((x.get("engine", "voxcpm") for x in ln.get("takes", [])
+                                                        if x["path"] == ln.get("take")), None)}
                                        for ln in s.get("lines", [])],
                              "take": {"path": s["take"], **take, **tside}, "trim": trim, "subtitle": subs[-1]})
             w, h = (768, 448) if big else (512, 320)
@@ -958,6 +1010,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                     "music": store.abs(e["music"]) if e.get("music") else None, "music_vol": e["music_vol"],
                     "keep_audio": e["keep_audio"], "strip": e["strip"], "width": w, "height": h,
                     "output": str(out), "srt": str(folder / f"{name}.srt"), "stills": stills, "voices": voices,
+                    "credits": HIGGS_CREDIT if higgs_used and e.get("higgs_credit", True) else None,
+                    "credits_file": str(folder / f"{name} - credits.txt"),
                     "needles": needles + [str(Path.home())]}
             root.mkdir(parents=True, exist_ok=True)
             spec_file, prov_file = root / f"{stamp}.spec.json", root / f"{stamp}.provenance.json"

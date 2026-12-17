@@ -204,6 +204,10 @@ def main(argv: list[str]) -> int:
         return 1
     out = Path(spec["output"])
     out.parent.mkdir(parents=True, exist_ok=True)
+    if spec.get("credits"):  # Higgs creator grant: the credit goes in the video's description, shown prominently
+        Path(spec["credits_file"]).write_text(
+            "ใส่ข้อความนี้ในคำอธิบายคลิปให้เห็นชัด (ไม่ใช่ซ่อนท้ายเครดิต)\n"
+            "Put this in the video description, clearly visible:\n\n" + spec["credits"] + "\n", encoding="utf-8")
     lens = _lengths(spec)
     x = min(float(spec.get("xfade") or 0), *(d / 2 for d in lens)) if len(lens) > 1 else 0.0
     places = timeline(lens, x)
