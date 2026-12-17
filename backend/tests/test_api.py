@@ -419,3 +419,14 @@ def test_character_look_stays_thai_when_lm_studio_is_off(client):
     thai_character(client, FakeTranslator(works=False), lock=False)
     jobs = ran(client, "เฟิร์น")
     assert [j["status"] for j in jobs] == ["done"] * 5 and all(TH_LOOK in j["prompt"] for j in jobs)
+
+
+def test_cancel_all_and_settings(slow_client):
+    c = slow_client
+    cid, _ = hero_ready(c)
+    c.post(f"/api/characters/{cid}/hero", json={"count": 3})
+    r = c.delete("/api/jobs")
+    assert r.status_code == 200 and r.json()["cancelled"] >= 3
+    assert c.get("/api/settings").json()["notify"] is True
+    assert c.put("/api/settings", json={"notify": False}).json()["notify"] is False
+    assert c.get("/api/settings").json()["notify"] is False

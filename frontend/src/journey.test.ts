@@ -1,7 +1,7 @@
 // Run: node --test frontend/src/   (Node runs TypeScript directly; nothing to install)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate } from './journey.ts'
+import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick } from './journey.ts'
 
 const ch = (o: object) => ({ hero: null, hero_candidates: [], views: {}, locked: false, description: 'd', ...o })
 const fullViews = { threeq: 'a', side: 'b', full: 'c', back: 'd' }
@@ -50,4 +50,19 @@ test('journey step: where the user is in the whole flow', () => {
   const story = { shots: [{ chosen: 'a' }, { chosen: null }] }
   assert.equal(journeyStep([ch({ locked: true })], [story]), 2)
   assert.equal(journeyStep([ch({ locked: true })], [{ shots: [{ chosen: 'a' }] }]), 3)
+})
+
+test('moveItem moves one shot and keeps the rest in order', () => {
+  assert.deepEqual(moveItem(['a', 'b', 'c', 'd'], 0, 2), ['b', 'c', 'a', 'd'])
+  assert.deepEqual(moveItem(['a', 'b', 'c', 'd'], 3, 0), ['d', 'a', 'b', 'c'])
+  assert.deepEqual(moveItem(['a', 'b'], 1, 1), ['a', 'b'])
+  assert.deepEqual(moveItem(['a', 'b'], 0, 9), ['b', 'a'])
+})
+
+test('keyPick maps number keys to a candidate, ignoring other keys', () => {
+  assert.equal(keyPick('1', 3), 0)
+  assert.equal(keyPick('3', 3), 2)
+  assert.equal(keyPick('4', 3), null)
+  assert.equal(keyPick('0', 3), null)
+  assert.equal(keyPick('a', 3), null)
 })

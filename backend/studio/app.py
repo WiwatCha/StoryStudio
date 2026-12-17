@@ -4,6 +4,8 @@ Run: uvicorn --factory studio.app:create_default --port 8790
 """
 import asyncio
 import fcntl
+import json
+import subprocess
 import threading
 import random
 import uuid
@@ -103,8 +105,22 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         except Exception:  # anything gone or odd: keep the prompt made at submit time
             pass
 
+    settings_file = store.root / "settings.json"
+
+    def settings() -> dict:
+        s = {"notify": True}
+        if settings_file.exists():
+            s.update(json.loads(settings_file.read_text()))
+        return s
+
+    def notify(title: str, body: str) -> None:
+        """macOS notification with a soft sound, when the user has not turned it off."""
+        if settings()["notify"]:
+            subprocess.run(["osascript", "-e", f"display notification {json.dumps(body)} with title "
+                            f"{json.dumps(title)} sound name \"Glass\""], timeout=10, capture_output=True)
+
     queue = JobQueue(store.root / "jobs.json", argv_for or (lambda j: engines.build(j, full_cfg)), on_done,
-                     prepare=prepare)
+                     prepare=prepare, notify=notify)
 
     submit_lock = threading.RLock()  # busy-check + submit happen together (double clicks, parallel requests)
 
@@ -206,6 +222,22 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
     @app.get("/api/queue")
     def get_queue():
         return queue.snapshot()
+
+    @app.delete("/api/jobs")
+    def cancel_everything():
+        return {"cancelled": queue.cancel_all()}
+
+    @app.get("/api/settings")
+    def get_settings():
+        return settings()
+
+    @app.put("/api/settings")
+    def put_settings(body: dict = Body(...)):
+        s = settings()
+        if "notify" in body:
+            s["notify"] = bool(body["notify"])
+        settings_file.write_text(json.dumps(s))
+        return s
 
     @app.delete("/api/jobs/{jid}")
     def cancel(jid: str):

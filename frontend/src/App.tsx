@@ -19,6 +19,11 @@ export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [step, setStep] = useState(1)
+  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'light')
+  const [notify, setNotify] = useState<boolean | null>(null)
+  useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('theme', theme) }, [theme])
+  useEffect(() => { api<{ notify: boolean }>('GET', '/api/settings').then(s => setNotify(s.notify)).catch(() => {}) }, [])
+  const toggleNotify = () => api<{ notify: boolean }>('PUT', '/api/settings', { notify: !notify }).then(s => setNotify(s.notify)).catch(onError)
   const live = useLive()
   const rev = live?.rev
   const onError = useCallback((e: unknown) => {
@@ -50,6 +55,12 @@ export default function App() {
             </span>
           ))}
         </nav>
+        <div className="tools">
+          {notify !== null && <button className={notify ? '' : 'off'} onClick={toggleNotify}
+            title={notify ? 'แจ้งเตือนเมื่องานเสร็จ: เปิด (กดเพื่อปิด)' : 'แจ้งเตือนเมื่องานเสร็จ: ปิด (กดเพื่อเปิด)'}>{notify ? '🔔' : '🔕'}</button>}
+          <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            title={theme === 'dark' ? 'เปลี่ยนเป็นธีมสว่าง' : 'เปลี่ยนเป็นธีมมืด'}>{theme === 'dark' ? '☀️' : '🌙'}</button>
+        </div>
       </header>
       {meta && (tab === 'char'
         ? <CharacterPage live={live} meta={meta} onError={onError} goBoard={() => setTab('board')} />

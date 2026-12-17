@@ -20,11 +20,15 @@ ACTIVE = ("queued", "running")
 class JobQueue:
     def __init__(self, path: Path, argv_for: Callable[[dict], list[str]],
                  on_done: Callable[[dict], None] | None = None,
-                 prepare: Callable[[dict], None] | None = None):
+                 prepare: Callable[[dict], None] | None = None,
+                 notify: Callable[[str, str], None] | None = None, notify_min_s: float = 60):
         self.path = Path(path)
         self.argv_for = argv_for
         self.prepare = prepare or (lambda job: None)  # runs here, never while an image model is running
         self.on_done = on_done or (lambda job: None)
+        self.notify = notify or (lambda title, body: None)  # called once when a batch of work drains
+        self.notify_min_s = notify_min_s  # quick batches (a few seconds) are not worth a notification
+        self.batch: list[dict] = []
         self.lock = threading.RLock()
         self.wake = threading.Condition(self.lock)
         self.jobs: list[dict] = []
@@ -72,6 +76,13 @@ class JobQueue:
         if proc and proc.poll() is None:
             _kill_tree(proc)
         return True
+
+    def cancel_all(self) -> int:
+        with self.lock:
+            ids = [j["id"] for j in self.jobs if j["status"] in ACTIVE]
+            # queued first, so the worker cannot start the next one while the running one dies
+            ids.sort(key=lambda i: self._get(i)["status"] == "running")
+        return sum(self.cancel(i) for i in ids)
 
     def average(self, engine: str) -> float:
         d = self.durations.get(engine) or []
@@ -138,6 +149,7 @@ class JobQueue:
             else:
                 job.update(status="failed", error=msg, finished=time.time())
             self._save()
+        self._ended(job)
 
     def _run(self, job: dict) -> None:
         refs = list(job.get("refs") or []) + ([job["image"]] if job.get("image") else [])
@@ -198,6 +210,26 @@ class JobQueue:
             with self.lock:
                 job["status"] = "done"
                 self._save()
+        if job["status"] != "queued":
+            self._ended(job)
+
+    def _ended(self, job: dict) -> None:
+        """Collect finished work; when nothing is left to run, say so once (macOS notification)."""
+        with self.lock:
+            self.batch.append(dict(job))
+            if any(j["status"] in ACTIVE for j in self.jobs):
+                return
+            batch, self.batch = self.batch, []
+        done = sum(j["status"] == "done" for j in batch)
+        failed = [j for j in batch if j["status"] == "failed"]
+        secs = sum(j.get("seconds") or 0 for j in batch)
+        if not (done or failed) or (secs < self.notify_min_s and not failed):
+            return
+        body = f"เสร็จ {done} งาน" + (f" · ไม่สำเร็จ {len(failed)} งาน ({failed[0].get('label', '')})" if failed else "")
+        try:
+            self.notify("Story Studio", body)
+        except Exception:
+            pass
 
     def _read(self, proc: subprocess.Popen, job: dict) -> str:
         buf, out = b"", []
