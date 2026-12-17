@@ -28,6 +28,7 @@ def defaults() -> dict:
         # optional, never bundled: research/non-commercial licence with a creator grant (credit required)
         "higgs_model": str(D / "models-tts" / "higgs-tts-3-4b"),
         "whisper_model": str(D / "models-tts" / "whisper-large-v3-turbo"),
+        "face_models": str(D / "models-face"),  # YuNet + SFace (OpenCV Zoo), scores realistic faces
         "data_dir": str(APP / "studio_data"),
         "port": 8790,
     }

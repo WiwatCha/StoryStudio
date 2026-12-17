@@ -3,12 +3,18 @@ import { api, BACKLIGHT, img, pendingFor, useEngine, waitText, type Character, t
 import { EnginePicker } from './EnginePicker'
 import { Thumb } from './CharacterPage'
 import ProjectSide, { NewProject, pickCurrent, useProjects } from './ProjectSide'
-import { duration, keyPick, moveItem, shotEstimate } from './journey'
+import { byFace, duration, faceLevel, keyPick, moveItem, shotEstimate } from './journey'
 
 const blank = (cid: string): Shot => ({ character_id: cid, size: 'medium', description: '', lighting: 'soft_day', extra: '', candidates: [], chosen: null, warning: false })
 
 const THAI = /[\u0e00-\u0e7f]/
 
+const FACE_TEXT = { good: 'หน้าเหมือน', check: 'หน้า', off: 'หน้าเพี้ยน', none: 'วัดหน้าไม่ได้' }
+function FaceBadge({ v, best }: { v: number | null; best?: boolean }) {
+  const l = faceLevel(v)
+  return <span className={`face-badge lv-${l}`} title={l === 'none' ? 'ไม่เห็นหน้าชัด (หันหลัง หน้าเล็ก หรือมืด)' : `คะแนนความเหมือน ${Math.round((v ?? 0) * 100)} จาก 100 (เทียบกับภาพหลักของตัวละคร)`}>
+    {best ? '★ ' : ''}{FACE_TEXT[l]}{v != null ? ` ${Math.round(v * 100)}` : ''}</span>
+}
 export default function StoryboardPage({ live, meta, onError, goChars, goVideo, sel, setSel }: {
   live: Live | null; meta: Meta; onError: (e: unknown) => void; goChars: () => void; goVideo: () => void
   sel: string | null; setSel: (id: string) => void
@@ -54,15 +60,25 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
       if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName)) return
       const s = shots.find(x => x.id === active)
       const k = s ? keyPick(e.key, s.candidates.length) : null
-      if (s && k !== null) api('PUT', `/api/projects/${p.id}/shots/${s.id}/pick`, { path: s.candidates[k] }).catch(onError)
+      if (s && k !== null) api('PUT', `/api/projects/${p.id}/shots/${s.id}/pick`, { path: byFace(s.candidates, s.faces)[k] }).catch(onError)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [shots, active, p.id, onError])
 
+  // score faces of images made before the scorer existed (once per project; the server skips anime)
+  const scored = useRef<string | null>(null)
+  useEffect(() => {
+    if (p.style !== 'real' || scored.current === p.id) return
+    if (p.shots.some(s => s.candidates.some(c => !(c in (s.faces ?? {}))))) {
+      scored.current = p.id
+      api('POST', `/api/projects/${p.id}/faces`).catch(e => console.warn('face scores', e))
+    }
+  }, [p])
+
   // take server updates (new candidates, picks) unless the user has unsaved typing
   const withServerResults = (local: Shot[], server: Shot[]) =>
-    local.map(x => { const sv = server.find(y => y.id && y.id === x.id); return sv ? { ...x, candidates: sv.candidates, chosen: sv.chosen, warning: sv.warning, en: { ...sv.en, ...x.en } } : x })
+    local.map(x => { const sv = server.find(y => y.id && y.id === x.id); return sv ? { ...x, candidates: sv.candidates, faces: sv.faces, chosen: sv.chosen, warning: sv.warning, en: { ...sv.en, ...x.en } } : x })
   useEffect(() => { setShots(cur => dirty.current ? withServerResults(cur, p.shots) : p.shots) }, [p])
 
   const save = async (list = shots) => {
@@ -70,7 +86,7 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
     dirty.current = false
     // keep anything typed while the request was in flight; take ids and results from the server
     setShots(cur => cur.length === saved.shots.length
-      ? cur.map((x, i) => ({ ...x, id: saved.shots[i].id, candidates: saved.shots[i].candidates, chosen: saved.shots[i].chosen, warning: saved.shots[i].warning, en: saved.shots[i].en }))
+      ? cur.map((x, i) => ({ ...x, id: saved.shots[i].id, candidates: saved.shots[i].candidates, faces: saved.shots[i].faces, chosen: saved.shots[i].chosen, warning: saved.shots[i].warning, en: saved.shots[i].en }))
       : saved.shots)
     return saved
   }
@@ -191,12 +207,18 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
                   </label>
                 </details>
               )}
+              {s.faces && s.candidates.length > 0 && s.candidates.every(c => faceLevel(s.faces?.[c]) === 'off') && (
+                <div className="warn">⚠️ ทุกภาพของช็อตนี้หน้าไม่ค่อยเหมือนตัวละคร ลองกด “สุ่มใหม่” หรือเปลี่ยนเป็นภาพใกล้ขึ้น หน้าตรงขึ้น</div>
+              )}
               {warn && <div className="warn">⚠️ ฉากย้อนแสงมักทำให้หน้าตัวละครมืดหรือหายไป ลองเลือกแสงข้างหรือแสงด้านหน้าแทน</div>}
             </div>
             <div className="grid shots">
-              {s.candidates.map(c => (
-                <Thumb key={c} src={c} on={c === s.chosen} onZoom={setZoom}
-                  onPick={() => pick(s, c)} />
+              {byFace(s.candidates, s.faces).map((c, n) => (
+                <div key={c} className="face-wrap">
+                  <Thumb src={c} on={c === s.chosen} onZoom={setZoom} onPick={() => pick(s, c)} />
+                  {s.faces && c in s.faces && <FaceBadge v={s.faces[c]}
+                    best={n === 0 && s.faces[c] != null && Object.values(s.faces).filter(x => x != null).length > 1} />}
+                </div>
               ))}
               {s.id && jobsOf(s.id).map(j => (
                 <div key={j.id} className="thumb wide wait">{waitText(j)}</div>

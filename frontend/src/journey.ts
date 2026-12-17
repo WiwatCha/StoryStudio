@@ -106,3 +106,14 @@ export function mergeLines<T extends LineLike>(local: T[], server: T[], prev: T[
     return sv
   })
 }
+
+/** Face-likeness badge (same thresholds as the server's face_level). */
+export function faceLevel(v: number | null | undefined): 'good' | 'check' | 'off' | 'none' {
+  return v == null ? 'none' : v >= 0.6 ? 'good' : v >= 0.3 ? 'check' : 'off'
+}
+/** Storyboard images, most alike first; images without a score keep their order at the end. */
+export function byFace(cands: string[], faces?: Record<string, number | null>): string[] {
+  if (!faces) return cands
+  const v = (c: string) => faces[c] ?? -1
+  return cands.map((c, i) => [c, i] as const).sort((a, b) => v(b[0]) - v(a[0]) || a[1] - b[1]).map(x => x[0])
+}

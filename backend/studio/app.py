@@ -60,8 +60,15 @@ def create_default() -> FastAPI:
     return create_app(config.load(APP_DIR / "config.json"))
 
 
+def face_level(v: float | None) -> str:
+    """Badge for a face score (SFace cosine). Calibrated on Phase 0, bake-off and storyboard images: the same
+    generated character scored 0.32-0.86 against its hero, a different generated woman 0.15-0.53, so only the
+    ends are trusted: good >= 0.6, off < 0.3; in between the score is shown for ranking only."""
+    return "none" if v is None else "good" if v >= 0.6 else "check" if v >= 0.3 else "off"
+
+
 def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
-               ui_dir: Path | None = None, translator=None) -> FastAPI:
+               ui_dir: Path | None = None, translator=None, face_scorer=None) -> FastAPI:
     store = Store(Path(cfg["data_dir"]))
     full_cfg = {**config.defaults(), **cfg}
 
@@ -126,11 +133,46 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             store.update("projects", t["project_id"], lambda p: p.setdefault("exports", []).append(
                 {"path": rel, "folder": store.rel(str(Path(job["output"]).parent)), "created": time.time()}))
         elif t.get("kind") == "shot":
+            p0 = store.get("projects", t["project_id"])
+            s0 = next((s for s in p0["shots"] if s["id"] == t["shot_id"]), None) if p0 else None
+            v, fref = face_of(p0, s0, job["output"]) if s0 else (False, None)
+
             def adds(p):
                 for s in p["shots"]:
                     if s["id"] == t["shot_id"] and rel not in s["candidates"]:
                         s["candidates"].append(rel)
+                        if v is not False:
+                            if s.get("faces_ref") != fref:  # scores against an older reference are dropped
+                                s["faces"], s["faces_ref"] = {}, fref
+                            s.setdefault("faces", {})[rel] = v
             store.update("projects", t["project_id"], adds)
+
+    def scorer():
+        if face_scorer:
+            return face_scorer
+        d = full_cfg.get("face_models")
+        if not d or not Path(d).exists():
+            return None
+        from . import face
+        return lambda path, refs: face.score(path, refs, d)
+
+    def face_refs(p: dict, s: dict) -> list[str] | None:
+        """The images a shot's faces are compared with, or None when the shot is not scored (anime, no models)."""
+        c = store.get("characters", s.get("character_id") or "")
+        if not c or c.get("style") != "real" or p.get("style") != "real" or not scorer():
+            return None
+        refs = [x for x in (c.get("hero"), (c.get("views") or {}).get("threeq")) if x and Path(store.abs(x)).exists()]
+        return refs or None
+
+    def face_of(p: dict, s: dict, path: str):
+        """(score, references) of one storyboard image; score False when the shot is not scored."""
+        refs = face_refs(p, s)
+        if not refs:
+            return False, None
+        try:
+            return scorer()(path, [store.abs(r) for r in refs]), refs
+        except Exception:  # a broken image or model never stops the storyboard
+            return None, refs
 
     def look(c: dict) -> str:
         """The character text every prompt starts with (identity once locked)."""
@@ -477,7 +519,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 desc = (s.get("description") or "").strip()
                 extra = (s.get("extra") or "").strip()
                 en = {**(prev.get("en") or {}), **(s.get("en") or {})}  # the client may send edited English
-                keep = {k: v for k, v in prev.items() if k in ("takes", "take", "motion", "camera", "duration", "lines")}
+                keep = {k: v for k, v in prev.items() if k in ("takes", "take", "motion", "camera", "duration", "lines")
+                        or (k in ("faces", "faces_ref") and prev.get("character_id") == s["character_id"])}
                 keep.update({k: s[k] for k in ("motion", "camera", "duration") if k in s})
                 en = {k: v.strip() for k, v in en.items()
                       if k in (desc, extra, keep.get("motion")) and (v or "").strip()}
@@ -803,6 +846,28 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         project(pid)
         ins = (body.get("instruct") or "").strip() or NARRATOR
         return store.update("projects", pid, lambda p: p.update(narrator={"instruct": ins, "preview": None}))
+
+    @app.post("/api/projects/{pid}/faces")
+    def rescore_faces(pid: str):
+        """Score storyboard images made before the scorer existed (or before its models were installed)."""
+        p = project(pid)
+        todo = {}
+        for s in p["shots"]:
+            refs = face_refs(p, s)
+            old = s.get("faces") if s.get("faces_ref") == refs else {}
+            for rel in s["candidates"]:
+                if refs and rel not in (old or {}):
+                    todo[(s["id"], rel)] = face_of(p, s, store.abs(rel))
+
+        def put(p):
+            for s in p["shots"]:
+                for rel in s["candidates"]:
+                    v, refs = todo.get((s["id"], rel), (False, None))
+                    if v is not False:
+                        if s.get("faces_ref") != refs:
+                            s["faces"], s["faces_ref"] = {}, refs
+                        s.setdefault("faces", {})[rel] = v
+        return store.update("projects", pid, put)
 
     @app.put("/api/projects/{pid}/voice_engine")
     def put_voice_engine(pid: str, body: dict = Body(...)):
