@@ -86,6 +86,10 @@ def command(spec: dict) -> list[str]:
         args += ["-i", c["path"]]
     if spec.get("music"):
         args += ["-stream_loop", "-1", "-i", spec["music"]]
+    voices = [v for v in spec.get("voices") or [] if 0 <= int(v["clip"]) < len(clips)]
+    first_voice = len(clips) + (1 if spec.get("music") else 0)
+    for v in voices:
+        args += ["-i", v["path"]]
     f = []
     for i, c in enumerate(clips):
         s = c.get("start") or 0
@@ -118,13 +122,31 @@ def command(spec: dict) -> list[str]:
                  f"Outline=1.6,Shadow=0,MarginV=22'[vf]")
     else:
         f.append("[vj]null[vf]")
+    if voices:  # each line placed where its shot starts on the final timeline, plus its offset
+        starts = [a for a, _ in timeline(lens, x)]
+        for k, v in enumerate(voices):
+            ms = max(0, round((starts[int(v["clip"])] + float(v.get("offset") or 0)) * 1000))
+            f.append(f"[{first_voice + k}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+                     f"adelay={ms}|{ms}[vo{k}]")
+        if len(voices) > 1:
+            f.append("".join(f"[vo{k}]" for k in range(len(voices)))
+                     + f"amix=inputs={len(voices)}:duration=longest:normalize=0[vo]")
+        else:
+            f.append("[vo0]anull[vo]")
     if spec.get("music"):
         m = len(clips)
         vol = float(spec.get("music_vol", 0.25))
         fade = max(total - 1.5, 0)
         f.append(f"[{m}:a]atrim=0:{round(total, 3)},asetpts=PTS-STARTPTS,aformat=sample_rates=48000:"
                  f"channel_layouts=stereo,volume={vol},afade=t=out:st={round(fade, 3)}:d=1.5[mu]")
-        f.append("[aj][mu]amix=inputs=2:duration=first:normalize=0[af]")
+        if voices:  # music dips under the voice (sidechain), then comes back
+            f.append("[vo]asplit=2[vmix][vkey]")
+            f.append("[mu][vkey]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=500[md]")
+            f.append("[aj][md][vmix]amix=inputs=3:duration=first:normalize=0[af]")
+        else:
+            f.append("[aj][mu]amix=inputs=2:duration=first:normalize=0[af]")
+    elif voices:
+        f.append("[aj][vo]amix=inputs=2:duration=first:normalize=0[af]")
     else:
         f.append("[aj]anull[af]")
     args += ["-filter_complex", ";".join(f), "-map", "[vf]", "-map", "[af]", "-t", str(round(total, 3)),

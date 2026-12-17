@@ -19,13 +19,24 @@ import psutil
 from fastapi import Body, FastAPI, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
-from . import config, engines, prompts
+from . import config, engines, prompts, voice
 from .translate import Translator, has_thai
 from .jobs import JobQueue
 from .store import Store
 
 APP_DIR = Path(__file__).resolve().parents[2]
 HERO_SIZE, VIEW_SIZE, SHOT_SIZE = (1024, 1024), (768, 1024), (1024, 576)
+LANGS = {"th": "ไทย", "en": "อังกฤษ", "ja": "ญี่ปุ่น", "zh": "จีน"}
+VOICE_PRESETS = {  # VoxCPM2 voice design reads English descriptions
+    "หญิงสาว อบอุ่น": "A warm, clear young adult female voice, calm and gentle storytelling",
+    "หญิง ผู้ใหญ่ สุขุม": "A mature female voice, low and composed, measured pace",
+    "ชายหนุ่ม สดใส": "A bright, friendly young male voice, energetic and clear",
+    "ชาย เสียงทุ้ม": "A deep, calm adult male narrator voice, slow and resonant",
+    "เด็ก": "A cheerful child's voice, light and playful",
+}
+NARRATOR = VOICE_PRESETS["หญิงสาว อบอุ่น"]
+PREVIEW_TEXT = {"th": "สวัสดี นี่คือเสียงของฉัน ยินดีที่ได้เล่าเรื่องนี้ให้ฟัง",
+                "en": "Hello, this is my voice. I'm glad to tell you this story."}
 QUALITY = {"draft": (512, 320, 49, "ร่าง"), "final": (768, 448, 97, "จริง")}  # 16:9; 9:16 swaps width and height
 EXTEND_LATENTS = 6
 
@@ -87,6 +98,21 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                         s.setdefault("takes", []).append(take)
                         s["take"] = s.get("take") or rel
             store.update("projects", t["project_id"], addt)
+        elif t.get("kind") == "voice_preview":
+            if t.get("character_id"):
+                store.update("characters", t["character_id"], lambda c: c.setdefault("voice", {}).update(preview=rel))
+            else:
+                store.update("projects", t["project_id"], lambda p: p.setdefault("narrator", {}).update(preview=rel))
+        elif t.get("kind") == "line":
+            take = {"path": rel, "seed": job["seed"], "seconds": voice.wav_seconds(job["output"])}
+
+            def addl(p):
+                for s in p["shots"]:
+                    for ln in s.get("lines", []) if s["id"] == t["shot_id"] else []:
+                        if ln["id"] == t["line_id"] and all(x["path"] != rel for x in ln.get("takes", [])):
+                            ln.setdefault("takes", []).append(take)
+                            ln["take"] = ln.get("take") or rel
+            store.update("projects", t["project_id"], addl)
         elif t.get("kind") == "export":
             store.update("projects", t["project_id"], lambda p: p.setdefault("exports", []).append(
                 {"path": rel, "folder": store.rel(str(Path(job["output"]).parent)), "created": time.time()}))
@@ -263,7 +289,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 "edit_engines": engines.EDIT_ENGINES, "edit_engine": full_cfg["edit_engine"],
                 "cameras": {k: v[0] for k, v in prompts.CAMERAS.items()},
                 "levels": {k: v[0] for k, v in prompts.LEVELS.items()},
-                "qualities": {k: {"label": v[3], "frames": v[2], "size": [v[0], v[1]]} for k, v in QUALITY.items()}}
+                "qualities": {k: {"label": v[3], "frames": v[2], "size": [v[0], v[1]]} for k, v in QUALITY.items()},
+                "langs": LANGS, "voice_presets": VOICE_PRESETS}
 
     @app.get("/api/queue")
     def get_queue():
@@ -423,7 +450,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             raise HTTPException(400, "สัดส่วนภาพต้องเป็น 16:9 หรือ 9:16")
         return store.new("projects", name=body["name"].strip(), style=body["style"], aspect=aspect, shots=[],
                          story={"idea": "", "character_ids": [], "n": 6}, draft=None, edit=dict(EDIT_DEFAULTS),
-                         exports=[])
+                         exports=[], narrator={"instruct": NARRATOR, "preview": None})
 
     @app.put("/api/projects/{pid}/shots")
     def put_shots(pid: str, shots: list[dict] = Body(...)):
@@ -440,7 +467,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 desc = (s.get("description") or "").strip()
                 extra = (s.get("extra") or "").strip()
                 en = {**(prev.get("en") or {}), **(s.get("en") or {})}  # the client may send edited English
-                keep = {k: v for k, v in prev.items() if k in ("takes", "take", "motion", "camera", "duration")}
+                keep = {k: v for k, v in prev.items() if k in ("takes", "take", "motion", "camera", "duration", "lines")}
                 keep.update({k: s[k] for k in ("motion", "camera", "duration") if k in s})
                 en = {k: v.strip() for k, v in en.items()
                       if k in (desc, extra, keep.get("motion")) and (v or "").strip()}
@@ -684,6 +711,155 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             raise HTTPException(400, "ไม่รู้จักการเคลื่อนกล้องนี้")
         return set_shot(pid, sid, motion=(body.get("motion") or "").strip(), camera=cam)
 
+    # ---------- voice-over (VoxCPM2) ----------
+    def tts_job(text: str, how: dict, folder: Path, stem: str, seed: int, label: str, target: dict) -> dict:
+        folder.mkdir(parents=True, exist_ok=True)
+        seed, out = free_output(folder, stem, seed, ".wav")
+        req = {"model": full_cfg["tts_model"], "text": text, "seed": seed, "output": out, **how}
+        inp = Path(out).with_suffix(".in.json")
+        inp.write_text(json.dumps(req, ensure_ascii=False))
+        return queue.submit({"engine": "tts", "input": str(inp), "output": out, "prompt": text, "seed": seed,
+                             "label": label, "target": target})
+
+    def voice_of(p: dict, speaker: str) -> dict:
+        """How a speaker sounds: the narrator's description, or a character's clip or description."""
+        if speaker == "narrator":
+            return {"instruct": (p.get("narrator") or {}).get("instruct") or NARRATOR}
+        v = character(speaker).get("voice") or {}
+        if v.get("mode") == "clone" and v.get("ref"):
+            return {"ref_audio": store.abs(v["ref"])}
+        return {"instruct": v.get("instruct") or NARRATOR}
+
+    @app.put("/api/characters/{cid}/voice")
+    def put_voice(cid: str, body: dict = Body(...)):
+        character(cid)
+        mode = body.get("mode", "design")
+        if mode not in ("design", "clone"):
+            raise HTTPException(400, "เลือกได้ว่าออกแบบเสียงหรือโคลนจากคลิป")
+
+        def put(c):
+            v = c.setdefault("voice", {})
+            v["mode"] = mode
+            if "instruct" in body:
+                v["instruct"] = (body.get("instruct") or "").strip()
+        return store.update("characters", cid, put)
+
+    @app.post("/api/characters/{cid}/voice/ref")
+    async def upload_voice_ref(cid: str, file: UploadFile):
+        character(cid)
+        ext = Path(file.filename or "x.wav").suffix.lower()
+        if ext not in (".wav", ".mp3", ".m4a", ".flac"):
+            raise HTTPException(400, "ใช้คลิปเสียง .wav .mp3 .m4a หรือ .flac ยาวราว 10–30 วินาที")
+        folder = store.root / "characters" / cid / "voice"
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / f"ref_{uuid.uuid4().hex[:6]}{ext}"
+        dest.write_bytes(await file.read())
+        rel = store.rel(str(dest))
+        return store.update("characters", cid, lambda c: c.setdefault("voice", {}).update(
+            mode="clone", ref=rel, preview=None))
+
+    @app.post("/api/characters/{cid}/voice/preview")
+    def preview_voice(cid: str, body: dict = Body(default={})):
+        c = character(cid)
+        lang = body.get("lang") if body.get("lang") in PREVIEW_TEXT else "th"
+        with submit_lock:
+            return {"job": tts_job(PREVIEW_TEXT[lang], voice_of({}, cid), store.root / "characters" / cid / "voice",
+                                   "preview", random.randint(1, 99_999), f"{c['name']} · ตัวอย่างเสียง",
+                                   {"kind": "voice_preview", "character_id": cid})}
+
+    @app.put("/api/projects/{pid}/narrator")
+    def put_narrator(pid: str, body: dict = Body(...)):
+        project(pid)
+        ins = (body.get("instruct") or "").strip() or NARRATOR
+        return store.update("projects", pid, lambda p: p.update(narrator={"instruct": ins, "preview": None}))
+
+    @app.post("/api/projects/{pid}/narrator/preview")
+    def preview_narrator(pid: str, body: dict = Body(default={})):
+        p = project(pid)
+        lang = body.get("lang") if body.get("lang") in PREVIEW_TEXT else "th"
+        with submit_lock:
+            return {"job": tts_job(PREVIEW_TEXT[lang], voice_of(p, "narrator"), store.root / "projects" / pid / "voice",
+                                   "narrator", random.randint(1, 99_999), f"{p['name']} · ตัวอย่างเสียงผู้บรรยาย",
+                                   {"kind": "voice_preview", "project_id": pid})}
+
+    @app.put("/api/projects/{pid}/shots/{sid}/lines")
+    def put_lines(pid: str, sid: str, lines: list[dict] = Body(...)):
+        shot_of(project(pid), sid)
+        for ln in lines:
+            sp = ln.get("speaker")
+            if sp != "narrator" and not (isinstance(sp, str) and store.get("characters", sp)):
+                raise HTTPException(400, "ผู้พูดต้องเป็นผู้บรรยายหรือตัวละคร")
+            if ln.get("lang") not in LANGS:
+                raise HTTPException(400, "ภาษาต้องเป็น ไทย อังกฤษ ญี่ปุ่น หรือจีน")
+
+        def put(pr):
+            for s in pr["shots"]:
+                if s["id"] != sid:
+                    continue
+                old = {x["id"]: x for x in s.get("lines", [])}
+                new = []
+                for ln in lines:
+                    prev = old.get(ln.get("id") or "", {})
+                    text = (ln.get("text") or "").strip()
+                    same = prev.get("text") == text and prev.get("speaker") == ln["speaker"]
+                    new.append({"id": prev.get("id") or uuid.uuid4().hex[:6], "speaker": ln["speaker"],
+                                "lang": ln["lang"], "text": text,
+                                "offset": max(0.0, min(float(ln.get("offset") if ln.get("offset") is not None
+                                                             else 0.3), 30.0)),
+                                # a changed text or speaker makes the old takes wrong: start again
+                                "takes": prev.get("takes", []) if same else [],
+                                "take": prev.get("take") if same else None})
+                s["lines"] = new
+        return store.update("projects", pid, put)
+
+    def line_job(p: dict, s: dict, ln: dict, seed: int) -> dict:
+        if not ln["text"]:
+            raise HTTPException(400, "บรรทัดนี้ยังไม่มีข้อความ")
+        n = p["shots"].index(s) + 1
+        who = "ผู้บรรยาย" if ln["speaker"] == "narrator" else character(ln["speaker"])["name"]
+        return tts_job(ln["text"], voice_of(p, ln["speaker"]), store.root / "projects" / p["id"] / "shots" / s["id"],
+                       f"line_{ln['id']}", seed, f"ช็อต {n} · เสียง{who}",
+                       {"kind": "line", "project_id": p["id"], "shot_id": s["id"], "line_id": ln["id"]})
+
+    def line_of(s: dict, lid: str) -> dict:
+        ln = next((x for x in s.get("lines", []) if x["id"] == lid), None)
+        if not ln:
+            raise HTTPException(404, "ไม่พบบรรทัดนี้")
+        return ln
+
+    @app.post("/api/projects/{pid}/shots/{sid}/lines/{lid}/voice")
+    def make_line_voice(pid: str, sid: str, lid: str, body: dict = Body(default={})):
+        with submit_lock:
+            p = project(pid)
+            s = shot_of(p, sid)
+            ln = line_of(s, lid)
+            count = max(1, min(int(body.get("count", 1)), 4))
+            base = int(body.get("seed") or random.randint(1, 99_999))
+            return {"jobs": [line_job(p, s, ln, base + i * 101) for i in range(count)]}
+
+    @app.put("/api/projects/{pid}/shots/{sid}/lines/{lid}/take")
+    def pick_line_take(pid: str, sid: str, lid: str, body: dict = Body(...)):
+        ln = line_of(shot_of(project(pid), sid), lid)
+        if body.get("path") not in [t["path"] for t in ln.get("takes", [])]:
+            raise HTTPException(400, "เลือกจากเสียงที่สร้างไว้เท่านั้น")
+
+        def put(pr):
+            for s in pr["shots"]:
+                for x in s.get("lines", []) if s["id"] == sid else []:
+                    if x["id"] == lid:
+                        x["take"] = body["path"]
+        return store.update("projects", pid, put)
+
+    @app.post("/api/projects/{pid}/voice")
+    def voice_all(pid: str):
+        """Every line that has text but no voice yet (and is not already being made)."""
+        with submit_lock:
+            p = project(pid)
+            busy = {(j.get("target") or {}).get("line_id") for j in queue.snapshot()["jobs"]
+                    if j["status"] in ("queued", "running")}
+            return {"jobs": [line_job(p, s, ln, random.randint(1, 99_999)) for s in p["shots"]
+                             for ln in s.get("lines", []) if ln["text"] and not ln.get("take") and ln["id"] not in busy]}
+
     # ---------- edit + export ----------
     @app.put("/api/projects/{pid}/edit")
     def put_edit(pid: str, body: dict = Body(...)):
@@ -738,7 +914,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             e = {**EDIT_DEFAULTS, **(p.get("edit") or {})}
             ids = [s["id"] for s in p["shots"]]
             order = [i for i in e["order"] if i in ids] + [i for i in ids if i not in e["order"]]
-            clips, subs, stills, prov, needles = [], [], [], [], []
+            clips, subs, stills, prov, needles, voices = [], [], [], [], [], []
             big = False
             stamp = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
             root = store.root / "projects" / pid / "exports"
@@ -752,6 +928,9 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 take = next((t for t in s.get("takes", []) if t["path"] == s["take"]), {})
                 big = big or take.get("quality") == "final"
                 trim = (e["trims"] or {}).get(sid) or [0, None]
+                for ln in s.get("lines", []):
+                    if ln.get("take") and Path(store.abs(ln["take"])).exists():
+                        voices.append({"path": store.abs(ln["take"]), "clip": len(clips), "offset": ln["offset"]})
                 clips.append({"shot": n, "path": store.abs(s["take"]), "start": trim[0] or 0, "end": trim[1]})
                 subs.append((e["subs"] or {}).get(sid, ""))
                 if s.get("chosen"):
@@ -760,6 +939,8 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 needles += [x[:24] for x in (tside.get("prompt"), kside.get("prompt")) if x and len(x) >= 12]
                 prov.append({"shot": n, "description": s["description"], "en": s.get("en"), "motion": s.get("motion"),
                              "camera": s.get("camera"), "keyframe": {"path": s.get("chosen"), **kside},
+                             "lines": [{k: ln.get(k) for k in ("speaker", "lang", "text", "offset", "take")}
+                                       for ln in s.get("lines", [])],
                              "take": {"path": s["take"], **take, **tside}, "trim": trim, "subtitle": subs[-1]})
             w, h = (768, 448) if big else (512, 320)
             if p.get("aspect") == "9:16":
@@ -768,7 +949,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             spec = {"clips": clips, "xfade": e["xfade"], "subs": subs, "burn": e["burn"],
                     "music": store.abs(e["music"]) if e.get("music") else None, "music_vol": e["music_vol"],
                     "keep_audio": e["keep_audio"], "strip": e["strip"], "width": w, "height": h,
-                    "output": str(out), "srt": str(folder / f"{name}.srt"), "stills": stills,
+                    "output": str(out), "srt": str(folder / f"{name}.srt"), "stills": stills, "voices": voices,
                     "needles": needles + [str(Path.home())]}
             root.mkdir(parents=True, exist_ok=True)
             spec_file, prov_file = root / f"{stamp}.spec.json", root / f"{stamp}.provenance.json"

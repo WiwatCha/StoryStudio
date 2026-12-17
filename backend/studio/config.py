@@ -23,6 +23,8 @@ def defaults() -> dict:
         "llm_url": "http://localhost:1234/v1",
         "translate_model": "huihui-qwen3.5-9b-abliterated",
         "ltx_model": str(D / "MLX-VIDEO" / "ltx-2.3-mlx-q4"),
+        "tts_python": str(D / "StoryStudio-TTS" / ".venv" / "bin" / "python"),
+        "tts_model": str(D / "models-tts" / "VoxCPM2-8bit"),
         "data_dir": str(APP / "studio_data"),
         "port": 8790,
     }
