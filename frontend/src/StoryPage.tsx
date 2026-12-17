@@ -36,7 +36,7 @@ function Story({ p, chars, live, meta, onError, goBoard, goChars }: Props & { p:
   useEffect(() => { if (!cids.length && !p.story?.character_ids?.length && chars.length) setCids([chars[0].id]) }, [chars.length])  // eslint-disable-line react-hooks/exhaustive-deps
   const planning = activeJobs(live?.queue, j => j.target?.kind === 'plan' && j.target?.project_id === p.id)[0]
   const failed = [...(live?.queue.jobs ?? [])].reverse().find(j => j.target?.kind === 'plan' && j.target?.project_id === p.id
-    && j.status === 'failed' && (j.finished ?? 0) > Date.now() / 1000 - 900)
+    && j.status === 'failed' && (j.finished ?? 0) > Date.now() / 1000 - 900 && !p.draft?.length)
 
   if (!chars.length) return (
     <div className="card empty">

@@ -135,6 +135,27 @@ def command(spec: dict) -> list[str]:
     return args + [spec["output"]]
 
 
+PNG_KEEP = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"sBIT", b"pHYs"}
+
+
+def clean_png(src: str, dst: str) -> None:
+    """Copy a PNG keeping only picture chunks: the image models write their prompt and paths in text chunks,
+    which ffmpeg carries over, so they are dropped here byte for byte (pixels untouched)."""
+    data = Path(src).read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"ไม่ใช่ไฟล์ PNG: {Path(src).name}")
+    out, i = [data[:8]], 8
+    while i + 8 <= len(data):
+        n = int.from_bytes(data[i:i + 4], "big")
+        kind = data[i + 4:i + 8]
+        if kind in PNG_KEEP:
+            out.append(data[i:i + 12 + n])
+        i += 12 + n
+        if kind == b"IEND":
+            break
+    Path(dst).write_bytes(b"".join(out))
+
+
 def leaks(path: str, needles: list[str]) -> list[str]:
     """Long needles anywhere; short ones (Lavf...) only where tags live: the header (moov is at the front with
     +faststart) and the tail, so random bytes in the picture data cannot match by chance."""
@@ -174,7 +195,9 @@ def main(argv: list[str]) -> int:
     strip = spec.get("strip", True)
     for s in spec.get("stills") or []:
         Path(s["dst"]).parent.mkdir(parents=True, exist_ok=True)
-        if strip:
+        if strip and s["src"].lower().endswith(".png"):
+            clean_png(s["src"], s["dst"])
+        elif strip:
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", s["src"], "-map_metadata", "-1",
                             "-fflags", "+bitexact", "-flags", "+bitexact", s["dst"]], check=True)
         else:

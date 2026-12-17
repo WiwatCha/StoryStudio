@@ -85,3 +85,19 @@ def test_start_past_clip_is_clamped():
     exporter.clamp(s)
     assert s["clips"][0]["start"] < 2.0 and exporter._lengths(s)[0] > 0
     assert exporter._lengths(s)[1] > 0
+
+
+def test_clean_png_drops_text_chunks(tmp_path):
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+           + chunk(b"tEXt", b"prompt\x00secret prompt /Users/me") + chunk(b"iTXt", b"x\x00\x00\x00\x00\x00y")
+           + chunk(b"IDAT", zlib.compress(b"\x00\x00")) + chunk(b"IEND", b""))
+    (tmp_path / "a.png").write_bytes(png)
+    exporter.clean_png(str(tmp_path / "a.png"), str(tmp_path / "b.png"))
+    out = (tmp_path / "b.png").read_bytes()
+    assert b"secret" not in out and b"tEXt" not in out and b"iTXt" not in out
+    assert out.startswith(b"\x89PNG") and b"IDAT" in out and out.endswith(chunk(b"IEND", b""))

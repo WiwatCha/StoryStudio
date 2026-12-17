@@ -166,3 +166,4 @@ label.file { cursor: pointer; display: inline-block; }
 label.check-pill { flex-direction: row; }
 .draft .row select { width: auto; }
 .video-form .row select { width: auto; }
+p.hint { margin: -4px 0 0 26px; font-size: 13px; }

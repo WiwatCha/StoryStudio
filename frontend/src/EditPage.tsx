@@ -35,7 +35,8 @@ function Editor({ p, live, onError, goVideo }: Props & { p: Project }) {
   const missing = p.shots.findIndex(s => !s.take)
   const exporting = activeJobs(live?.queue, j => j.target?.kind === 'export' && j.target?.project_id === p.id)[0]
   const failed = [...(live?.queue.jobs ?? [])].reverse().find(j => j.target?.kind === 'export' && j.target?.project_id === p.id
-    && j.status === 'failed' && (j.finished ?? 0) > Date.now() / 1000 - 900)
+    && j.status === 'failed' && (j.finished ?? 0) > Date.now() / 1000 - 900
+    && !(p.exports ?? []).some(x => x.created > (j.finished ?? 0)))  // a later export worked
 
   if (!p.shots.length || missing >= 0) return (
     <div className="card empty">
@@ -112,7 +113,8 @@ function Editor({ p, live, onError, goVideo }: Props & { p: Project }) {
         {e.music && <label>ความดังเพลง {Math.round(e.music_vol * 100)}%
           <input type="range" min={0} max={1} step={0.05} value={e.music_vol} onChange={ev => save({ ...e, music_vol: Number(ev.target.value) })} /></label>}
         <label className="check strong"><input type="checkbox" checked={e.strip} onChange={ev => save({ ...e, strip: ev.target.checked })} />
-          ล้าง metadata ตอนส่งออก <small className="muted">ไม่มี prompt ชื่อโมเดล หรือที่อยู่ไฟล์ติดไปกับวิดีโอและภาพนิ่ง (บันทึกที่มาไว้ในเครื่องนี้แทน)</small></label>
+          ล้าง metadata ตอนส่งออก</label>
+        <p className="muted hint">ไม่มี prompt ชื่อโมเดล หรือที่อยู่ไฟล์ติดไปกับวิดีโอและภาพนิ่ง (บันทึกที่มาไว้ในเครื่องนี้แทน)</p>
       </div>
 
       {p.exports?.length ? (
