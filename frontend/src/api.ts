@@ -19,14 +19,15 @@ export type Project = { id: string; name: string; style: string; shots: Shot[] }
 export type Meta = {
   sizes: Record<string, string>; lighting: Record<string, string>
   styles: Record<string, string>; views: Record<string, string>
-  edit_engines: Record<string, string>; edit_engine: string
+  edit_engines?: Record<string, string>; edit_engine?: string
 }
 
 /** Image model for sheet views and keyframes, remembered in this browser. */
 export function useEngine(meta: Meta) {
-  const [e, setE] = useState(() => localStorage.getItem('editEngine') || meta.edit_engine)
+  const [e, setE] = useState(() => localStorage.getItem('editEngine') || meta.edit_engine || '')
   useEffect(() => { localStorage.setItem('editEngine', e) }, [e])
-  return [meta.edit_engines[e] ? e : meta.edit_engine, setE] as const
+  // a server started before this update sends no engine list: send none and let it use its own
+  return [meta.edit_engines?.[e] ? e : meta.edit_engine, setE] as const
 }
 
 
