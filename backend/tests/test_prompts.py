@@ -66,3 +66,12 @@ def test_view_prompt_starts_with_identity_when_given():
 
 def test_view_prompt_without_identity_unchanged():
     assert view_prompt("side", "anime", "").startswith("The same person")
+
+
+def test_shot_prompt_uses_cached_english_for_thai_text():
+    from studio.prompts import shot_prompt
+    s = {"size": "wide", "lighting": "soft_day", "description": "เธอเดิน", "extra": "ยิ้ม",
+         "en": {"เธอเดิน": "she walks", "ยิ้ม": "smiling"}}
+    p = shot_prompt(s, "girl", "anime")
+    assert "she walks" in p and "smiling" in p and "เธอ" not in p
+    assert "เธอเดิน" in shot_prompt({**s, "en": {}}, "girl", "anime")

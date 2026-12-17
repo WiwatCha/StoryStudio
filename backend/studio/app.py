@@ -16,6 +16,7 @@ from fastapi import Body, FastAPI, HTTPException, UploadFile, WebSocket, WebSock
 from fastapi.staticfiles import StaticFiles
 
 from . import config, engines, prompts
+from .translate import Translator, has_thai
 from .jobs import JobQueue
 from .store import Store
 
@@ -29,7 +30,7 @@ def create_default() -> FastAPI:
 
 
 def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
-               ui_dir: Path | None = None) -> FastAPI:
+               ui_dir: Path | None = None, translator=None) -> FastAPI:
     store = Store(Path(cfg["data_dir"]))
     full_cfg = {**config.defaults(), **cfg}
 
@@ -53,7 +54,32 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                         s["candidates"].append(rel)
             store.update("projects", t["project_id"], adds)
 
-    queue = JobQueue(store.root / "jobs.json", argv_for or (lambda j: engines.build(j, full_cfg)), on_done)
+    def prepare(job: dict) -> None:
+        """Queue thread, before the image model starts: give Thai shot text its English (one LM Studio load
+        for every untranslated shot of the board), then rebuild this job's prompt from it."""
+        t = job.get("target") or {}
+        if t.get("kind") != "shot":
+            return
+        try:
+            p = store.get("projects", t["project_id"])
+            todo = [x for s in p["shots"] for x in (s["description"], s.get("extra", ""))
+                    if has_thai(x) and x not in (s.get("en") or {})]
+            got = app.state.translator.translate_many(todo) if todo else {}
+            if got:
+                def keep(pr):
+                    for s in pr["shots"]:
+                        for x in (s["description"], s.get("extra", "")):
+                            if x in got:
+                                s.setdefault("en", {})[x] = got[x]
+                p = store.update("projects", p["id"], keep)
+            s = next(x for x in p["shots"] if x["id"] == t["shot_id"])
+            c = store.get("characters", s["character_id"])
+            job["prompt"] = prompts.shot_prompt(s, c.get("identity") or c["name"], p["style"])
+        except Exception:  # shot or character gone: keep the prompt made at submit time
+            pass
+
+    queue = JobQueue(store.root / "jobs.json", argv_for or (lambda j: engines.build(j, full_cfg)), on_done,
+                     prepare=prepare)
 
     submit_lock = threading.RLock()  # busy-check + submit happen together (double clicks, parallel requests)
 
@@ -71,6 +97,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         lockf.close()
 
     app = FastAPI(title="Story Studio", lifespan=lifespan)
+    app.state.translator = translator or Translator(full_cfg)
     app.state.queue, app.state.store = queue, store
 
     # ---------- helpers ----------
@@ -293,9 +320,12 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
             for s in shots:
                 prev = old.get(s.get("id") or "", {})
                 desc = (s.get("description") or "").strip()
+                extra = (s.get("extra") or "").strip()
+                en = {**(prev.get("en") or {}), **(s.get("en") or {})}  # the client may send edited English
+                en = {k: v.strip() for k, v in en.items() if k in (desc, extra) and (v or "").strip()}
                 new.append({"id": prev.get("id") or uuid.uuid4().hex[:6], "character_id": s["character_id"],
                             "size": s["size"], "description": desc, "lighting": s["lighting"],
-                            "extra": (s.get("extra") or "").strip(),
+                            "extra": extra, "en": en,
                             "candidates": prev.get("candidates", []), "chosen": prev.get("chosen"),
                             "warning": prompts.backlight_warning(desc + " " + (s.get("extra") or ""))})
             pr["shots"] = new

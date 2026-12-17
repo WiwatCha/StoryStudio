@@ -209,3 +209,29 @@ def test_kill_tree_on_exited_unreaped_process_is_safe():
 def test_flux3_has_its_own_eta_default():
     from studio.jobs import DEFAULT_SECONDS
     assert 300 <= DEFAULT_SECONDS["flux3"] <= 600
+
+
+def test_prepare_runs_in_queue_before_argv(tmp_path):
+    import sys
+    from studio.jobs import JobQueue
+    seen = []
+    fake = str(Path(__file__).with_name("fake_engine.py"))
+
+    def prepare(job):
+        job["prompt"] = "translated"
+
+    def argv(job):
+        seen.append(job["prompt"])
+        return [sys.executable, fake, "--out", job["output"], "--sleep", "0.01"]
+    q = JobQueue(tmp_path / "jobs.json", argv, prepare=prepare)
+    q.start()
+    try:
+        q.submit({"engine": "flux3", "prompt": "thai", "output": str(tmp_path / "o.png"), "seed": 1})
+        for _ in range(200):
+            if q.snapshot()["jobs"][0]["status"] == "done":
+                break
+            time.sleep(0.05)
+        assert seen == ["translated"]
+        assert q.snapshot()["jobs"][0]["prompt"] == "translated"
+    finally:
+        q.stop()

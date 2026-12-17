@@ -19,9 +19,11 @@ ACTIVE = ("queued", "running")
 
 class JobQueue:
     def __init__(self, path: Path, argv_for: Callable[[dict], list[str]],
-                 on_done: Callable[[dict], None] | None = None):
+                 on_done: Callable[[dict], None] | None = None,
+                 prepare: Callable[[dict], None] | None = None):
         self.path = Path(path)
         self.argv_for = argv_for
+        self.prepare = prepare or (lambda job: None)  # runs here, never while an image model is running
         self.on_done = on_done or (lambda job: None)
         self.lock = threading.RLock()
         self.wake = threading.Condition(self.lock)
@@ -142,6 +144,7 @@ class JobQueue:
         missing = [r for r in refs if not Path(r).exists()]
         if missing:
             return self._fail(job, "ภาพอ้างอิงยังไม่พร้อม: " + ", ".join(Path(m).name for m in missing))
+        self.prepare(job)
         try:
             argv = self.argv_for(job)
         except (ValueError, KeyError) as e:
