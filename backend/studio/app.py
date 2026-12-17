@@ -244,7 +244,10 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
         return {"sizes": {k: v[0] for k, v in prompts.SIZES.items()},
                 "lighting": {k: v[0] for k, v in prompts.LIGHTING.items()},
                 "styles": prompts.STYLE_LABELS, "views": VIEW_LABELS,
-                "edit_engines": engines.EDIT_ENGINES, "edit_engine": full_cfg["edit_engine"]}
+                "edit_engines": engines.EDIT_ENGINES, "edit_engine": full_cfg["edit_engine"],
+                "cameras": {k: v[0] for k, v in prompts.CAMERAS.items()},
+                "levels": {k: v[0] for k, v in prompts.LEVELS.items()},
+                "qualities": {k: {"label": v[3], "frames": v[2], "size": [v[0], v[1]]} for k, v in QUALITY.items()}}
 
     @app.get("/api/queue")
     def get_queue():

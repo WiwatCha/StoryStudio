@@ -46,11 +46,11 @@ function Welcome() {
   return (
     <div className="card welcome">
       <h2>ยินดีต้อนรับสู่ Story Studio 👋</h2>
-      <p>ทำภาพเล่าเรื่องที่ตัวละครหน้าตาเหมือนเดิมทุกช็อต ใน 3 ขั้น</p>
+      <p>ทำวิดีโอเล่าเรื่องที่ตัวละครหน้าตาเหมือนเดิมทุกช็อต ใน 5 ขั้น</p>
       <ol>
         <li><b>ตัวละคร</b> บรรยายหน้าตาหรือใส่รูป แล้วเลือกหน้าและชุดต้นแบบ 4 มุม</li>
-        <li><b>สตอรีบอร์ด</b> เขียนแต่ละช็อตเป็นภาษาไทยธรรมดา แอปวาดให้และคุมหน้าตัวละครให้เหมือนเดิม</li>
-        <li><b>วิดีโอ</b> ทำภาพนิ่งให้ขยับ (เร็วๆ นี้)</li>
+        <li><b>เรื่องและสตอรีบอร์ด</b> เล่าเรื่องเป็นภาษาไทย AI แบ่งช็อตให้ แอปวาดแต่ละช็อตโดยคุมหน้าตัวละครให้เหมือนเดิม</li>
+        <li><b>วิดีโอและตัดต่อ</b> ทำภาพนิ่งให้ขยับ เรียงคลิป ใส่ซับและเพลง แล้วส่งออกเป็น MP4</li>
       </ol>
       <p className="muted">เริ่มจากสร้างตัวละครตัวแรกด้านล่าง ทุกอย่างทำงานในเครื่องนี้ ไม่ส่งขึ้นอินเทอร์เน็ต</p>
     </div>
@@ -126,7 +126,7 @@ function CharacterDetail({ c, live, meta, onError, goBoard }: { c: Character; li
   }
   const s = seed ? Number(seed) : undefined
 
-  let main: { label: string; run: () => void; disabled?: boolean } | null = { label: 'ไปสตอรีบอร์ด →', run: goBoard }
+  let main: { label: string; run: () => void; disabled?: boolean } | null = { label: 'ไปเขียนเรื่อง →', run: goBoard }
   if (!c.locked) {
     if (!c.hero && c.hero_candidates.length && !heroPending) main = { label: 'แตะเลือกหน้าที่ชอบด้านล่าง', disabled: true, run: () => {} }
     else if (!c.hero) main = { label: heroPending ? 'กำลังสร้างหน้าตัวละคร…' : 'สร้างหน้าตัวละคร', disabled: !!heroPending || !c.description, run: () => call('POST', `/api/characters/${c.id}/hero`, { count, seed: s }) }
@@ -137,7 +137,7 @@ function CharacterDetail({ c, live, meta, onError, goBoard }: { c: Character; li
   return (
     <div>
       <div className="head">
-        <h2>{c.name} <small>{meta.styles[c.style]}</small> {c.locked && <span className="badge ok">🔒 ล็อกแล้ว พร้อมใช้ในสตอรีบอร์ด</span>}</h2>
+        <h2>{c.name} <small>{meta.styles[c.style]}</small> {c.locked && <span className="badge ok">🔒 ล็อกแล้ว พร้อมใช้ในเรื่อง</span>}</h2>
         {main && <button className="primary" disabled={main.disabled || sending} onClick={main.run}>{main.label}</button>}
       </div>
       {c.description && <p className="muted">{c.description}</p>}

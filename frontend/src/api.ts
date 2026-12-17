@@ -12,16 +12,29 @@ export type Character = {
   hero_candidates: string[]; views: Record<string, string>; refs: string[]; locked: boolean
   identity?: string; en?: Record<string, string>  // English look text for the image models
 }
+export type Take = { path: string; seed: number; quality: string; level: string; frames: number; extended?: boolean }
 export type Shot = {
   id?: string; character_id: string; size: string; description: string; lighting: string; extra: string
   candidates: string[]; chosen: string | null; warning: boolean
   en?: Record<string, string>  // English sent to the image model, keyed by the Thai text
+  camera?: string; motion?: string; duration?: number; takes?: Take[]; take?: string | null
 }
-export type Project = { id: string; name: string; style: string; shots: Shot[] }
+export type Draft = { character_id: string; size: string; description: string; en: string; lighting: string; camera: string; motion: string; duration: number }
+export type Edit = {
+  order: string[]; trims: Record<string, [number, number | null]>; xfade: number; subs: Record<string, string>
+  burn: boolean; music: string | null; music_vol: number; keep_audio: boolean; strip: boolean
+}
+export type Project = {
+  id: string; name: string; style: string; shots: Shot[]; aspect?: string
+  story?: { idea: string; character_ids: string[]; n: number }; draft?: Draft[] | null; edit?: Edit
+  exports?: { path: string; folder: string; created: number }[]
+}
 export type Meta = {
   sizes: Record<string, string>; lighting: Record<string, string>
   styles: Record<string, string>; views: Record<string, string>
   edit_engines?: Record<string, string>; edit_engine?: string
+  cameras?: Record<string, string>; levels?: Record<string, string>
+  qualities?: Record<string, { label: string; frames: number; size: [number, number] }>
 }
 
 /** Image model for sheet views and keyframes, remembered in this browser. */

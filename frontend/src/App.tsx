@@ -2,20 +2,28 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, useLive, type Character, type Meta, type Project } from './api'
 import CharacterPage from './CharacterPage'
 import StoryboardPage from './StoryboardPage'
+import StoryPage from './StoryPage'
+import VideoPage from './VideoPage'
+import EditPage from './EditPage'
 import QueueBar from './QueueBar'
 import { journeyStep } from './journey'
 
-export type Tab = 'char' | 'board'
+export type Tab = 'char' | 'story' | 'board' | 'video' | 'edit'
 type Toast = { id: number; text: string }
 
 const STEPS: { n: number; tab?: Tab; label: string }[] = [
   { n: 1, tab: 'char', label: 'ตัวละคร' },
-  { n: 2, tab: 'board', label: 'สตอรีบอร์ด' },
-  { n: 3, label: 'วิดีโอ' },
+  { n: 2, tab: 'story', label: 'เรื่อง' },
+  { n: 3, tab: 'board', label: 'สตอรีบอร์ด' },
+  { n: 4, tab: 'video', label: 'วิดีโอ' },
+  { n: 5, tab: 'edit', label: 'ตัดต่อ' },
 ]
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('char')
+  const [tab, setTabRaw] = useState<Tab>(() => (localStorage.getItem('tab') as Tab) || 'char')
+  const setTab = (t: Tab) => { setTabRaw(t); localStorage.setItem('tab', t); window.scrollTo(0, 0) }
+  const [pid, setPidRaw] = useState<string | null>(() => localStorage.getItem('project'))
+  const setPid = (id: string) => { setPidRaw(id); if (id !== 'new') localStorage.setItem('project', id) }
   const [meta, setMeta] = useState<Meta | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [step, setStep] = useState(1)
@@ -50,7 +58,6 @@ export default function App() {
                 disabled={!s.tab} onClick={() => s.tab && setTab(s.tab)}
                 title={s.tab ? undefined : 'กำลังพัฒนา'}>
                 <span className="num">{step > s.n ? '✓' : s.n}</span>{s.label}
-                {!s.tab && <small>เร็วๆ นี้</small>}
               </button>
             </span>
           ))}
@@ -62,9 +69,15 @@ export default function App() {
             title={theme === 'dark' ? 'เปลี่ยนเป็นธีมสว่าง' : 'เปลี่ยนเป็นธีมมืด'}>{theme === 'dark' ? '☀️' : '🌙'}</button>
         </div>
       </header>
-      {meta && (tab === 'char'
-        ? <CharacterPage live={live} meta={meta} onError={onError} goBoard={() => setTab('board')} />
-        : <StoryboardPage live={live} meta={meta} onError={onError} goChars={() => setTab('char')} />)}
+      {meta && tab === 'char' && <CharacterPage live={live} meta={meta} onError={onError} goBoard={() => setTab('story')} />}
+      {meta && tab === 'story' && <StoryPage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
+        goBoard={() => setTab('board')} goChars={() => setTab('char')} />}
+      {meta && tab === 'board' && <StoryboardPage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
+        goChars={() => setTab('char')} goVideo={() => setTab('video')} />}
+      {meta && tab === 'video' && <VideoPage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
+        goBoard={() => setTab('board')} goEdit={() => setTab('edit')} />}
+      {meta && tab === 'edit' && <EditPage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
+        goVideo={() => setTab('video')} />}
       <div className="toasts" role="status">
         {toasts.map(t => (
           <div key={t.id} className="toast" onClick={() => setToasts(x => x.filter(y => y.id !== t.id))}>
