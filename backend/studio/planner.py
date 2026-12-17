@@ -28,7 +28,8 @@ Reply with JSON only: an array of {n} objects, in story order, each with:
  "en": a detailed English image prompt for this shot WITHOUT the character's face, hair or clothes (the app adds
    those itself so the character stays identical): start with "she" or "he" and the action, then the setting with
    1-2 concrete props, camera angle and lens (e.g. eye level, 35mm), and the mood; 25-45 words,
- "lighting": one of {lighting} (light the face from the front or side, never backlit),
+ "lighting": one of {lighting} (light the face from the front or side, never backlit; shots in the same
+   place and time of day use the same lighting),
  "camera": one of {cameras} (static, slow push-in, slow pull-back, slow pan, tracking),
  "motion": English, what moves during the clip in time order from second 0, observable physical actions only;
    call the character "she" or "he", never by name,

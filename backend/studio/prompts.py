@@ -52,7 +52,7 @@ def shot_prompt(shot: dict, identity: str, style: str) -> str:
     desc, extra = shot["description"].strip(), shot.get("extra", "").strip()
     parts = [identity.strip().rstrip("."),
              "The same person from the reference images with identical face, hairstyle and outfit",
-             f"{SIZES[shot['size']][1]}, {en.get(desc, desc)}",
+             f"{SIZES[shot['size']][1]}, {en.get(desc, desc).strip().rstrip('.')}",
              LIGHTING[shot["lighting"]][1]]
     if extra:
         parts.append(en.get(extra, extra))
