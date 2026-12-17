@@ -13,7 +13,7 @@ import psutil
 
 from . import progress
 
-DEFAULT_SECONDS = {"zimage": 130, "flux2": 120, "flux3": 420, "ltx": 190}
+DEFAULT_SECONDS = {"zimage": 130, "flux2": 120, "flux3": 420, "ltx": 190, "extend": 150, "plan": 40, "export": 30}
 ACTIVE = ("queued", "running")
 
 
@@ -152,7 +152,7 @@ class JobQueue:
         self._ended(job)
 
     def _run(self, job: dict) -> None:
-        refs = list(job.get("refs") or []) + ([job["image"]] if job.get("image") else [])
+        refs = list(job.get("refs") or []) + [job[k] for k in ("image", "end_image", "video") if job.get(k)]
         missing = [r for r in refs if not Path(r).exists()]
         if missing:
             return self._fail(job, "ภาพอ้างอิงยังไม่พร้อม: " + ", ".join(Path(m).name for m in missing))
@@ -196,7 +196,8 @@ class JobQueue:
             elif proc.returncode == 0 and Path(job["output"]).exists():
                 ok = True
                 self.durations.setdefault(job["engine"], []).append(secs)
-                _sidecar(job, argv)
+                if job.get("sidecar", True):  # an export keeps its record outside the shared folder
+                    _sidecar(job, argv)
             else:
                 job["status"] = "failed"
                 job["error"] = "\n".join(text.strip().splitlines()[-8:]) or f"exit {proc.returncode}"
@@ -252,7 +253,8 @@ class JobQueue:
 
 
 def _sidecar(job: dict, argv: list[str]) -> None:
-    keys = ("id", "engine", "prompt", "seed", "refs", "image", "width", "height", "frames",
+    keys = ("id", "engine", "prompt", "seed", "refs", "image", "end_image", "video", "quality", "level",
+            "width", "height", "frames",
             "seconds", "peak_gb", "target")
     data = {k: job[k] for k in keys if k in job}
     data["argv"] = argv

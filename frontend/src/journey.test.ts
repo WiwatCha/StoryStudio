@@ -1,7 +1,7 @@
 // Run: node --test frontend/src/   (Node runs TypeScript directly; nothing to install)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick } from './journey.ts'
+import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength } from './journey.ts'
 
 const ch = (o: object) => ({ hero: null, hero_candidates: [], views: {}, locked: false, description: 'd', ...o })
 const fullViews = { threeq: 'a', side: 'b', full: 'c', back: 'd' }
@@ -18,7 +18,7 @@ test('character next step says what to do now', () => {
   assert.match(charNextStep(ch({ hero_candidates: ['x', 'y'] }), 0, 0), /เลือก/)
   assert.match(charNextStep(ch({ hero: 'x', hero_candidates: ['x'] }), 0, 0), /ชุดต้นแบบ/)
   assert.match(charNextStep(ch({ hero: 'x', views: fullViews }), 0, 0), /ล็อก/)
-  assert.match(charNextStep(ch({ locked: true }), 0, 0), /สตอรีบอร์ด/)
+  assert.match(charNextStep(ch({ locked: true }), 0, 0), /เรื่อง/)
 })
 
 test('durations read naturally in Thai', () => {
@@ -45,11 +45,13 @@ test('shot estimate uses the measured average per image', () => {
 })
 
 test('journey step: where the user is in the whole flow', () => {
+  const L = [ch({ locked: true })]
   assert.equal(journeyStep([], []), 1)
-  assert.equal(journeyStep([ch({ locked: true })], []), 2)
-  const story = { shots: [{ chosen: 'a' }, { chosen: null }] }
-  assert.equal(journeyStep([ch({ locked: true })], [story]), 2)
-  assert.equal(journeyStep([ch({ locked: true })], [{ shots: [{ chosen: 'a' }] }]), 3)
+  assert.equal(journeyStep(L, []), 2)  // write the story
+  assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a' }, { chosen: null }] }]), 3)  // storyboard
+  assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a', take: null }] }]), 4)  // video
+  assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a', take: 'v.mp4' }] }]), 5)  // edit
+  assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a', take: 'v.mp4' }], exports: [{ path: 'x' }] }]), 6)
 })
 
 test('moveItem moves one shot and keeps the rest in order', () => {
@@ -65,4 +67,23 @@ test('keyPick maps number keys to a candidate, ignoring other keys', () => {
   assert.equal(keyPick('4', 3), null)
   assert.equal(keyPick('0', 3), null)
   assert.equal(keyPick('a', 3), null)
+})
+
+test('videoEstimate scales LTX time by clip length', () => {
+  assert.equal(videoEstimate(2, 'final', { ltx: 200 }), 400)
+  assert.equal(videoEstimate(1, 'draft', undefined), 95)
+})
+
+test('clipLength reads frames at 24 fps and applies a trim', () => {
+  assert.equal(clipLength(97, null), 97 / 24)
+  assert.equal(clipLength(97, [1, 3]), 2)
+  assert.equal(clipLength(49, [0.5, null]), 49 / 24 - 0.5)
+})
+
+test('step bar follows the open story when there is one', () => {
+  const L = [{ locked: true }]
+  const done = { id: 'a', shots: [{ chosen: 'x', take: 'y' }], exports: [{}] }
+  const fresh = { id: 'b', shots: [] }
+  assert.equal(journeyStep(L, [done, fresh], 'b'), 2)
+  assert.equal(journeyStep(L, [done, fresh], 'zz'), 6)
 })

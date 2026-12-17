@@ -2,69 +2,38 @@ import { useEffect, useRef, useState } from 'react'
 import { api, BACKLIGHT, img, pendingFor, useEngine, waitText, type Character, type Live, type Meta, type Project, type Shot } from './api'
 import { EnginePicker } from './EnginePicker'
 import { Thumb } from './CharacterPage'
+import ProjectSide, { NewProject, pickCurrent, useProjects } from './ProjectSide'
 import { duration, keyPick, moveItem, shotEstimate } from './journey'
 
 const blank = (cid: string): Shot => ({ character_id: cid, size: 'medium', description: '', lighting: 'soft_day', extra: '', candidates: [], chosen: null, warning: false })
 
 const THAI = /[\u0e00-\u0e7f]/
 
-export default function StoryboardPage({ live, meta, onError, goChars }: { live: Live | null; meta: Meta; onError: (e: unknown) => void; goChars: () => void }) {
-  const [projects, setProjects] = useState<Project[]>([])
+export default function StoryboardPage({ live, meta, onError, goChars, goVideo, sel, setSel }: {
+  live: Live | null; meta: Meta; onError: (e: unknown) => void; goChars: () => void; goVideo: () => void
+  sel: string | null; setSel: (id: string) => void
+}) {
+  const [projects, setProjects, loaded] = useProjects(live?.rev, onError)
   const [chars, setChars] = useState<Character[]>([])
-  const [sel, setSel] = useState<string | 'new' | null>(null)
   const rev = live?.rev
+  useEffect(() => { api<Character[]>('GET', '/api/characters').then(setChars).catch(onError) }, [rev, onError])
 
-  useEffect(() => {
-    Promise.all([api<Project[]>('GET', '/api/projects'), api<Character[]>('GET', '/api/characters')]).then(([p, c]) => {
-      setProjects(p); setChars(c)
-      setSel(s => s ?? (p.length ? p[p.length - 1].id : 'new'))
-    }).catch(onError)
-  }, [rev, onError])
-
-  const current = projects.find(p => p.id === sel)
+  const current = pickCurrent(projects, sel)
   return (
     <div className="split">
-      <aside className="side">
-        {projects.map(p => {
-          const cover = p.shots.find(s => s.chosen)?.chosen
-          const picked = p.shots.filter(s => s.chosen).length
-          return (
-            <button key={p.id} className={'item' + (p.id === sel ? ' on' : '')} onClick={() => setSel(p.id)}>
-              {cover ? <img src={img(cover)} alt="" /> : <span className="ph">🎬</span>}
-              <span className="item-text">{p.name}
-                <span className={'chip ' + (p.shots.length && picked === p.shots.length ? 'ready' : 'draft')}>
-                  {p.shots.length ? `${picked}/${p.shots.length} ช็อต` : 'ยังไม่มีช็อต'}</span></span>
-            </button>
-          )
-        })}
-        <button className={'item add' + (sel === 'new' ? ' on' : '')} onClick={() => setSel('new')}>＋ เรื่องใหม่</button>
-      </aside>
+      <ProjectSide projects={projects} sel={current?.id ?? sel} setSel={setSel} chip={p => {
+        const picked = p.shots.filter(s => s.chosen).length
+        return { ok: p.shots.length > 0 && picked === p.shots.length, text: p.shots.length ? `${picked}/${p.shots.length} ช็อต` : 'ยังไม่มีช็อต' }
+      }} />
       <section className="main">
-        {sel === 'new' && <NewProject meta={meta} onError={onError} onCreated={p => { setProjects(l => [...l, p]); setSel(p.id) }} />}
-        {current && <Board key={current.id} p={current} chars={chars.filter(c => c.locked)} live={live} meta={meta} onError={onError} goChars={goChars} />}
+        {loaded && !current && <NewProject meta={meta} onError={onError} onCreated={p => { setProjects(l => [...l, p]); setSel(p.id) }} />}
+        {current && <Board key={current.id} p={current} chars={chars.filter(c => c.locked)} live={live} meta={meta} onError={onError} goChars={goChars} goVideo={goVideo} />}
       </section>
     </div>
   )
 }
 
-function NewProject({ meta, onCreated, onError }: { meta: Meta; onCreated: (p: Project) => void; onError: (e: unknown) => void }) {
-  const [name, setName] = useState('')
-  const [style, setStyle] = useState('real')
-  return (
-    <div className="card form">
-      <h2>เรื่องใหม่</h2>
-      <label>ชื่อเรื่อง<input value={name} onChange={e => setName(e.target.value)} placeholder="เช่น วันหนึ่งในคาเฟ่" /></label>
-      <div className="label">สไตล์ทั้งเรื่อง</div>
-      <div className="seg">
-        {Object.entries(meta.styles).map(([k, v]) => <button key={k} className={style === k ? 'on' : ''} onClick={() => setStyle(k)}>{v}</button>)}
-      </div>
-      <button className="primary" disabled={!name.trim()}
-        onClick={() => api<Project>('POST', '/api/projects', { name, style }).then(onCreated).catch(onError)}>สร้างเรื่อง</button>
-    </div>
-  )
-}
-
-function Board({ p, chars, live, meta, onError, goChars }: { p: Project; chars: Character[]; live: Live | null; meta: Meta; onError: (e: unknown) => void; goChars: () => void }) {
+function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project; chars: Character[]; live: Live | null; meta: Meta; onError: (e: unknown) => void; goChars: () => void; goVideo: () => void }) {
   const [shots, setShots] = useState<Shot[]>(p.shots)
   const [engine, setEngine] = useEngine(meta)
   // FLUX 3 takes ~5 min an image: 2 per shot by default, remembered in this browser
@@ -151,13 +120,15 @@ function Board({ p, chars, live, meta, onError, goChars }: { p: Project; chars: 
         {(todo > 0 || anyPending > 0 || !shots.length) && <button className="primary" disabled={!ready || !todo || sending || !!anyPending} onClick={generateAll}>
           {anyPending ? `กำลังสร้าง… (${anyPending} ภาพ)` : !shots.length ? 'เพิ่มช็อตก่อน' : todo ? `สร้างภาพ ${todo} ช็อต` : 'ทุกช็อตมีภาพแล้ว'}
         </button>}
-        {!todo && !anyPending && shots.length > 0 && <span className={'badge ' + (allPicked ? 'ok' : '')}>{allPicked ? '✓ ภาพนิ่งครบ' : 'ทุกช็อตมีภาพแล้ว'}</span>}
+        {!todo && !anyPending && shots.length > 0 && (allPicked
+          ? <button className="primary" onClick={goVideo}>ไปทำวิดีโอ →</button>
+          : <span className="badge">ทุกช็อตมีภาพแล้ว</span>)}
       </div>
       <div className="next">👉 {!shots.length ? 'กด “＋ เพิ่มช็อต” แล้วเขียนว่าเกิดอะไรขึ้นในช็อตเป็นภาษาไทยธรรมดา'
         : !ready ? 'เขียนคำบรรยายให้ครบทุกช็อต แล้วกดสร้างภาพ'
         : anyPending ? 'กำลังวาด ภาพจะขึ้นทีละภาพ ปิดหน้านี้ได้ งานยังทำต่อ'
         : todo ? `กดสร้างภาพ: ${todo} ช็อต × ${count} ภาพ ใช้เวลา${duration(est)}`
-        : allPicked ? 'ภาพนิ่งครบทุกช็อตแล้ว 🎉 ขั้นต่อไปคือทำวิดีโอ (เร็วๆ นี้)'
+        : allPicked ? 'ภาพนิ่งครบทุกช็อตแล้ว 🎉 ไปขั้น 4 ทำให้แต่ละช็อตเคลื่อนไหว'
         : 'แตะเลือกภาพที่ชอบในแต่ละช็อต (ภาพที่เลือกจะขึ้นในแถบด้านบน)'}</div>
       {shots.length > 0 && (
         <div className="strip" aria-label="ภาพรวมเรื่อง">

@@ -75,3 +75,9 @@ def test_shot_prompt_uses_cached_english_for_thai_text():
     p = shot_prompt(s, "girl", "anime")
     assert "she walks" in p and "smiling" in p and "เธอ" not in p
     assert "เธอเดิน" in shot_prompt({**s, "en": {}}, "girl", "anime")
+
+
+def test_shot_prompt_has_no_double_full_stop():
+    s = {"size": "wide", "description": "x", "en": {"x": "she walks."}, "lighting": "soft_day", "extra": ""}
+    from studio import prompts
+    assert ".." not in prompts.shot_prompt(s, "Asian female.", "real")

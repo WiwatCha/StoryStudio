@@ -12,7 +12,8 @@ export default function QueueBar({ live, onError }: { live: Live | null; onError
   const cancel = (id: string) => api('DELETE', `/api/jobs/${id}`).catch(onError)
   const cancelAll = () => window.confirm(`ยกเลิกงานทั้งหมด ${waiting.length + (cur ? 1 : 0)} งาน?`) &&
     api('DELETE', '/api/jobs').catch(onError)
-  const lastFail = [...q.jobs].reverse().find(j => j.status === 'failed' && (j.finished ?? 0) > Date.now() / 1000 - 600)
+  const lastEnd = [...q.jobs].reverse().find(j => j.status === 'failed' || j.status === 'done')
+  const lastFail = lastEnd?.status === 'failed' && (lastEnd.finished ?? 0) > Date.now() / 1000 - 600 ? lastEnd : undefined
   return (
     <footer className="queue">
       <div className="q-now">
