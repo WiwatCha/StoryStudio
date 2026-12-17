@@ -180,3 +180,21 @@ label.field textarea { color: var(--ink); }
 .identity span { color: var(--ink); }
 button.insert { display: block; margin: -6px auto 10px; font-size: 13px; color: var(--muted); padding: 2px 12px; border-radius: 99px; }
 button.insert:hover { background: var(--soft); color: var(--ink); }
+
+/* voice-over */
+.voices { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.voice-card { display: flex; flex-direction: column; gap: 8px; }
+.voice-card label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.voice-card audio, .line audio { height: 34px; max-width: 260px; }
+.avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 13px; background: var(--card); }
+.chip.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
+.line { border-top: 1px dashed var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.line .row select { width: auto; }
+label.inline { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+label.inline .num { width: 64px; }
+.warn-text { color: var(--warnink); background: var(--warnbg); border-radius: 8px; padding: 2px 8px; font-size: 13px; }
+.atake { display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 10px; }
+.atake.on { background: var(--okbg); }
+.voice-shot video.key { width: 240px; border-radius: 10px; }

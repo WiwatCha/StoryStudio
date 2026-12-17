@@ -4,8 +4,8 @@ type CharLike = { hero: string | null; hero_candidates: string[]; views: Record<
 type StoryLike = { shots: { chosen: string | null; take?: string | null }[]; exports?: unknown[] }
 
 const VIEWS = ['threeq', 'side', 'full', 'back']
-const DEFAULT_SECONDS: Record<string, number> = { zimage: 130, flux2: 120, flux3: 420, ltx: 190, extend: 150, plan: 40, export: 30 }
-const ENGINES: Record<string, string> = { zimage: 'Z-Image', flux2: 'FLUX.2', flux3: 'FLUX 3', ltx: 'LTX วิดีโอ', extend: 'LTX ต่อความยาว', plan: 'AI วางช็อต', export: 'ส่งออก' }
+const DEFAULT_SECONDS: Record<string, number> = { zimage: 130, flux2: 120, flux3: 420, ltx: 190, extend: 150, plan: 40, export: 30, tts: 25 }
+const ENGINES: Record<string, string> = { zimage: 'Z-Image', flux2: 'FLUX.2', flux3: 'FLUX 3', ltx: 'LTX วิดีโอ', extend: 'LTX ต่อความยาว', plan: 'AI วางช็อต', export: 'ส่งออก', tts: 'เสียงพากย์' }
 
 export const engineName = (e: string) => ENGINES[e] ?? e
 
@@ -47,7 +47,8 @@ export function shotEstimate(shots: number, perShot: number, avg: Record<string,
 export function journeyStep(chars: CharLike[], stories: StoryLike[], open?: string): number {
   if (!chars.some(c => c.locked)) return 1
   const best = (s: StoryLike) => !s.shots.length ? 2 : !s.shots.every(x => x.chosen) ? 3
-    : !s.shots.every(x => x.take) ? 4 : s.exports?.length ? 6 : 5
+    : !s.shots.every(x => x.take) ? 4 : s.exports?.length ? 7
+    : s.shots.some(x => (x as { lines?: { take?: string | null }[] }).lines?.some(l => l.take)) ? 6 : 5
   const here = stories.filter(s => (s as { id?: string }).id === open)  // the story on screen, else the furthest one
   return Math.max(2, ...(here.length ? here : stories).map(best))
 }
@@ -77,4 +78,10 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
 export function keyPick(key: string, count: number): number | null {
   const n = /^[1-9]$/.test(key) ? Number(key) : 0
   return n >= 1 && n <= count ? n - 1 : null
+}
+
+/** Where a voice line ends in its shot, and by how many seconds it runs past the clip. */
+export function lineFit(offset: number, seconds: number, clip: number) {
+  const end = Math.round((offset + seconds) * 100) / 100
+  return { end, over: Math.max(0, Math.round((end - clip) * 100) / 100) }
 }

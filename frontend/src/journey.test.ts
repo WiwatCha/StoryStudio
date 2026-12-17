@@ -1,7 +1,7 @@
 // Run: node --test frontend/src/   (Node runs TypeScript directly; nothing to install)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength } from './journey.ts'
+import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit } from './journey.ts'
 
 const ch = (o: object) => ({ hero: null, hero_candidates: [], views: {}, locked: false, description: 'd', ...o })
 const fullViews = { threeq: 'a', side: 'b', full: 'c', back: 'd' }
@@ -50,8 +50,9 @@ test('journey step: where the user is in the whole flow', () => {
   assert.equal(journeyStep(L, []), 2)  // write the story
   assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a' }, { chosen: null }] }]), 3)  // storyboard
   assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a', take: null }] }]), 4)  // video
-  assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a', take: 'v.mp4' }] }]), 5)  // edit
-  assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a', take: 'v.mp4' }], exports: [{ path: 'x' }] }]), 6)
+  assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a', take: 'v.mp4' }] }]), 5)  // voice-over (can be skipped)
+  assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a', take: 'v.mp4', lines: [{ take: 'l.wav' }] }] }]), 6)  // edit
+  assert.equal(journeyStep(L, [{ shots: [{ chosen: 'a', take: 'v.mp4' }], exports: [{ path: 'x' }] }]), 7)
 })
 
 test('moveItem moves one shot and keeps the rest in order', () => {
@@ -85,5 +86,10 @@ test('step bar follows the open story when there is one', () => {
   const done = { id: 'a', shots: [{ chosen: 'x', take: 'y' }], exports: [{}] }
   const fresh = { id: 'b', shots: [] }
   assert.equal(journeyStep(L, [done, fresh], 'b'), 2)
-  assert.equal(journeyStep(L, [done, fresh], 'zz'), 6)
+  assert.equal(journeyStep(L, [done, fresh], 'zz'), 7)
+})
+
+test('voice line fits its clip', () => {
+  assert.deepEqual(lineFit(0.3, 2.0, 4.0), { end: 2.3, over: 0 })
+  assert.deepEqual(lineFit(1.0, 3.5, 4.0), { end: 4.5, over: 0.5 })
 })
