@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, BACKLIGHT, img, pendingFor, useEngine, type Character, type Live, type Meta, type Project, type Shot } from './api'
+import { api, BACKLIGHT, img, pendingFor, useEngine, waitText, type Character, type Live, type Meta, type Project, type Shot } from './api'
 import { EnginePicker } from './EnginePicker'
 import { Thumb } from './CharacterPage'
+import { duration, shotEstimate } from './journey'
 
 const blank = (cid: string): Shot => ({ character_id: cid, size: 'medium', description: '', lighting: 'soft_day', extra: '', candidates: [], chosen: null, warning: false })
 
 const THAI = /[\u0e00-\u0e7f]/
 
-export default function StoryboardPage({ live, meta, onError }: { live: Live | null; meta: Meta; onError: (e: unknown) => void }) {
+export default function StoryboardPage({ live, meta, onError, goChars }: { live: Live | null; meta: Meta; onError: (e: unknown) => void; goChars: () => void }) {
   const [projects, setProjects] = useState<Project[]>([])
   const [chars, setChars] = useState<Character[]>([])
   const [sel, setSel] = useState<string | 'new' | null>(null)
@@ -24,16 +25,23 @@ export default function StoryboardPage({ live, meta, onError }: { live: Live | n
   return (
     <div className="split">
       <aside className="side">
-        {projects.map(p => (
-          <button key={p.id} className={'item' + (p.id === sel ? ' on' : '')} onClick={() => setSel(p.id)}>
-            <span className="ph">🎬</span><span>{p.name}</span>
-          </button>
-        ))}
+        {projects.map(p => {
+          const cover = p.shots.find(s => s.chosen)?.chosen
+          const picked = p.shots.filter(s => s.chosen).length
+          return (
+            <button key={p.id} className={'item' + (p.id === sel ? ' on' : '')} onClick={() => setSel(p.id)}>
+              {cover ? <img src={img(cover)} alt="" /> : <span className="ph">🎬</span>}
+              <span className="item-text">{p.name}
+                <span className={'chip ' + (p.shots.length && picked === p.shots.length ? 'ready' : 'draft')}>
+                  {p.shots.length ? `${picked}/${p.shots.length} ช็อต` : 'ยังไม่มีช็อต'}</span></span>
+            </button>
+          )
+        })}
         <button className={'item add' + (sel === 'new' ? ' on' : '')} onClick={() => setSel('new')}>＋ เรื่องใหม่</button>
       </aside>
       <section className="main">
         {sel === 'new' && <NewProject meta={meta} onError={onError} onCreated={p => { setProjects(l => [...l, p]); setSel(p.id) }} />}
-        {current && <Board key={current.id} p={current} chars={chars.filter(c => c.locked)} live={live} meta={meta} onError={onError} />}
+        {current && <Board key={current.id} p={current} chars={chars.filter(c => c.locked)} live={live} meta={meta} onError={onError} goChars={goChars} />}
       </section>
     </div>
   )
@@ -56,10 +64,13 @@ function NewProject({ meta, onCreated, onError }: { meta: Meta; onCreated: (p: P
   )
 }
 
-function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character[]; live: Live | null; meta: Meta; onError: (e: unknown) => void }) {
+function Board({ p, chars, live, meta, onError, goChars }: { p: Project; chars: Character[]; live: Live | null; meta: Meta; onError: (e: unknown) => void; goChars: () => void }) {
   const [shots, setShots] = useState<Shot[]>(p.shots)
   const [engine, setEngine] = useEngine(meta)
-  const [count, setCount] = useState(4)
+  // FLUX 3 takes ~5 min an image: 2 per shot by default, remembered in this browser
+  const [count, setCountRaw] = useState(() => Number(localStorage.getItem('shotCount')) || 2)
+  const setCount = (n: number) => { setCountRaw(n); localStorage.setItem('shotCount', String(n)) }
+  const [asking, setAsking] = useState<{ id: string; text: string } | null>(null)
   const [zoom, setZoom] = useState<string | null>(null)
   const dirty = useRef(false)
   const [sending, setSending] = useState(false)
@@ -82,6 +93,8 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
     dirty.current = true
     setShots(s => s.map((x, j) => j === i ? { ...x, ...patch } : x))
   }
+  const jobsOf = (sid: string) => (live?.queue.jobs ?? []).filter(j =>
+    (j.status === 'queued' || j.status === 'running') && j.target?.project_id === p.id && j.target?.shot_id === sid)
   const pending = (sid?: string) => pendingFor(live?.queue, j => j.target?.project_id === p.id && (!sid || j.target?.shot_id === sid))
   const anyPending = pending()
   const ready = shots.length > 0 && shots.every(s => s.character_id && s.description.trim())
@@ -99,21 +112,52 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
     } catch (e) { onError(e) }
   }
 
-  if (!chars.length) return <div className="card"><h2>{p.name}</h2><p>ยังไม่มีตัวละครที่ล็อกแล้ว ไปที่แท็บ 👤 ตัวละคร สร้างและกด “ล็อกตัวละคร” ก่อน</p></div>
+  if (!chars.length) return (
+    <div className="card empty">
+      <h2>{p.name}</h2>
+      <p>เรื่องนี้ยังไม่มีตัวละครให้ใช้ ต้องมีตัวละครที่ “ล็อก” แล้วอย่างน้อย 1 ตัวก่อน</p>
+      <button className="primary" onClick={goChars}>← ไปสร้างตัวละคร</button>
+    </div>
+  )
+  const est = shotEstimate(todo, count, live?.queue.avg, engine || 'flux3')
+  const allPicked = shots.length > 0 && shots.every(s => s.chosen)
+  const scrollTo = (sid?: string) => sid && document.getElementById('shot-' + sid)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 
   return (
     <div>
       <div className="head">
         <h2>{p.name} <small>{meta.styles[p.style]}</small></h2>
-        <button className="primary" disabled={!ready || !todo || sending || !!anyPending} onClick={generateAll}>
-          {anyPending ? `กำลังสร้าง… (${anyPending} ภาพ)` : !shots.length ? 'เพิ่มช็อตก่อน' : todo ? `สร้างทุกช็อต (${todo} ช็อต)` : 'ทุกช็อตมีภาพแล้ว'}
-        </button>
+        {(todo > 0 || anyPending > 0 || !shots.length) && <button className="primary" disabled={!ready || !todo || sending || !!anyPending} onClick={generateAll}>
+          {anyPending ? `กำลังสร้าง… (${anyPending} ภาพ)` : !shots.length ? 'เพิ่มช็อตก่อน' : todo ? `สร้างภาพ ${todo} ช็อต` : 'ทุกช็อตมีภาพแล้ว'}
+        </button>}
+        {!todo && !anyPending && shots.length > 0 && <span className={'badge ' + (allPicked ? 'ok' : '')}>{allPicked ? '✓ ภาพนิ่งครบ' : 'ทุกช็อตมีภาพแล้ว'}</span>}
       </div>
+      <div className="next">👉 {!shots.length ? 'กด “＋ เพิ่มช็อต” แล้วเขียนว่าเกิดอะไรขึ้นในช็อตเป็นภาษาไทยธรรมดา'
+        : !ready ? 'เขียนคำบรรยายให้ครบทุกช็อต แล้วกดสร้างภาพ'
+        : anyPending ? 'กำลังวาด ภาพจะขึ้นทีละภาพ ปิดหน้านี้ได้ งานยังทำต่อ'
+        : todo ? `กดสร้างภาพ: ${todo} ช็อต × ${count} ภาพ ใช้เวลา${duration(est)}`
+        : allPicked ? 'ภาพนิ่งครบทุกช็อตแล้ว 🎉 ขั้นต่อไปคือทำวิดีโอ (เร็วๆ นี้)'
+        : 'แตะเลือกภาพที่ชอบในแต่ละช็อต (ภาพที่เลือกจะขึ้นในแถบด้านบน)'}</div>
+      {shots.length > 0 && (
+        <div className="strip" aria-label="ภาพรวมเรื่อง">
+          {shots.map((s, i) => {
+            const pic = s.chosen ?? s.candidates[0]
+            const busy = s.id ? pending(s.id) : 0
+            return (
+              <button key={s.id ?? 'n' + i} className={'frame' + (s.chosen ? ' picked' : '')} onClick={() => scrollTo(s.id)}
+                title={s.description}>
+                {pic ? <img src={img(pic)} alt="" /> : <span className="empty-frame">{busy ? '⏳' : 'ยังไม่มีภาพ'}</span>}
+                <span className="frame-n">{i + 1}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
       {shots.map((s, i) => {
         const warn = BACKLIGHT.test(s.description + ' ' + s.extra)
         const wait = s.id ? pending(s.id) : 0
         return (
-          <div key={s.id ?? 'n' + i} className="card shot">
+          <div key={s.id ?? 'n' + i} id={s.id ? 'shot-' + s.id : undefined} className="card shot">
             <div className="shot-form">
               <div className="row">
                 <b>ช็อต {i + 1}</b>
@@ -125,7 +169,10 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
                     <button key={k} className={s.size === k ? 'on' : ''} onClick={() => { const n = shots.map((x, j) => j === i ? { ...x, size: k } : x); setShots(n); save(n).catch(onError) }}>{v}</button>
                   ))}
                 </div>
-                <button className="link danger" onClick={() => { const n = shots.filter((_, j) => j !== i); setShots(n); save(n).catch(onError) }}>ลบ</button>
+                <button className="link danger" onClick={() => {
+                  if (s.candidates.length && !window.confirm(`ลบช็อต ${i + 1} และภาพของช็อตนี้ออกจากเรื่อง?`)) return
+                  const n = shots.filter((_, j) => j !== i); setShots(n); save(n).catch(onError)
+                }}>ลบช็อต</button>
               </div>
               <textarea rows={2} value={s.description} placeholder="เกิดอะไรขึ้นในช็อตนี้ เช่น เธอนั่งริมหน้าต่างร้านกาแฟ ยิ้มให้สมุดสเก็ตช์"
                 onChange={e => edit(i, { description: e.target.value })} onBlur={() => save().catch(onError)} />
@@ -154,17 +201,24 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
                 <Thumb key={c} src={c} on={c === s.chosen} onZoom={setZoom}
                   onPick={() => api('PUT', `/api/projects/${p.id}/shots/${s.id}/pick`, { path: c }).catch(onError)} />
               ))}
-              {Array.from({ length: wait }).map((_, k) => <div key={k} className="thumb wide wait">กำลังสร้าง…</div>)}
+              {s.id && jobsOf(s.id).map(j => (
+                <div key={j.id} className="thumb wide wait">{waitText(j)}</div>
+              ))}
             </div>
             {s.candidates.length > 0 && (
               <div className="row">
                 <button className="ghost" disabled={!!wait} onClick={() => reroll(s)}>สุ่มใหม่</button>
-                <button className="ghost" disabled={!!wait} onClick={() => {
-                  const t = window.prompt('อยากแก้อะไรในช็อตนี้? (เช่น ให้เธอถือร่มสีแดง, หันหน้าเข้ากล้อง)', s.extra)
-                  if (t !== null) reroll(s, t)
-                }}>แก้ด้วยคำพูด</button>
+                <button className="ghost" disabled={!!wait} onClick={() => setAsking({ id: s.id!, text: s.extra })}>แก้ด้วยคำพูด</button>
                 {!s.chosen && <span className="muted">แตะภาพที่ชอบเพื่อเลือก</span>}
               </div>
+            )}
+            {asking && asking.id === s.id && (
+              <form className="ask" onSubmit={e => { e.preventDefault(); reroll(s, asking.text); setAsking(null) }}>
+                <input autoFocus value={asking.text} onChange={e => setAsking({ id: asking.id, text: e.target.value })}
+                  placeholder="อยากแก้อะไร เช่น ให้เธอถือร่มสีแดง, หันหน้าเข้ากล้อง" />
+                <button className="primary small" type="submit">วาดใหม่ 2 ภาพ</button>
+                <button className="ghost" type="button" onClick={() => setAsking(null)}>ยกเลิก</button>
+              </form>
             )}
           </div>
         )
@@ -172,7 +226,7 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
       <button className="ghost wide-btn" onClick={() => { const n = [...shots, blank(chars[chars.length - 1].id)]; setShots(n); dirty.current = true }}>＋ เพิ่มช็อต</button>
       <details className="adv"><summary>ปรับละเอียด</summary>
         <EnginePicker meta={meta} value={engine} onChange={setEngine} />
-        <label>จำนวนภาพต่อช็อตเมื่อกด “สร้างทุกช็อต”<input type="number" min={1} max={8} value={count} onChange={e => setCount(Number(e.target.value))} /></label>
+        <label>จำนวนภาพต่อช็อตเมื่อกด “สร้างภาพ”<input type="number" min={1} max={8} value={count} onChange={e => setCount(Number(e.target.value))} /></label>
       </details>
       {zoom && <div className="zoom" onClick={() => setZoom(null)}><img src={img(zoom)} alt="" /></div>}
     </div>

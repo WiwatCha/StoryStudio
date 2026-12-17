@@ -5,7 +5,7 @@ export type Job = {
   label?: string; progress: [number, number]; error?: string; finished?: number; seconds?: number; peak_gb?: number
   target?: { kind: string; character_id?: string; project_id?: string; shot_id?: string; view?: string }
 }
-export type Queue = { jobs: Job[]; current: Job | null; queued: number; eta_s: number }
+export type Queue = { jobs: Job[]; current: Job | null; queued: number; eta_s: number; avg?: Record<string, number> }
 export type Live = { queue: Queue; ram: { used_gb: number; total_gb: number }; rev: number }
 export type Character = {
   id: string; name: string; style: string; description: string; hero: string | null
@@ -66,3 +66,11 @@ export function pendingFor(q: Queue | undefined, pred: (j: Job) => boolean): num
 }
 
 export const BACKLIGHT = /ย้อนแสง|backlit|backlight|back light|sun behind|silhouette/i
+
+/** Placeholder text for a job that has not finished yet. */
+export const waitText = (j: Job) =>
+  j.status === 'running' ? `กำลังวาด ${j.progress[1] ? Math.round(100 * j.progress[0] / j.progress[1]) : 0}%` : 'รอคิว'
+
+export function activeJobs(q: Queue | undefined, pred: (j: Job) => boolean): Job[] {
+  return q ? q.jobs.filter(j => (j.status === 'queued' || j.status === 'running') && pred(j)) : []
+}
