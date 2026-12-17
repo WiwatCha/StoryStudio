@@ -1,7 +1,7 @@
 // Run: node --test frontend/src/   (Node runs TypeScript directly; nothing to install)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit, mergeLines } from './journey.ts'
+import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit, mergeLines, faceLevel, byFace } from './journey.ts'
 
 const ch = (o: object) => ({ hero: null, hero_candidates: [], views: {}, locked: false, description: 'd', ...o })
 const fullViews = { threeq: 'a', side: 'b', full: 'c', back: 'd' }
@@ -102,4 +102,10 @@ test('mergeLines keeps text being typed when the server copy changes', () => {
   const m = mergeLines(local, server, prev)
   assert.deepEqual(m.map(x => [x.id, x.text]), [['a', 'typing…'], ['b', 'x'], ['c', 'new line']])
   assert.equal(m[1].take, 'u.wav')
+})
+
+test('face scores: level badge and best-first order, unscored last', () => {
+  assert.deepEqual([0.7, 0.5, 0.29, null, undefined].map(faceLevel), ['good', 'check', 'off', 'none', 'none'])
+  assert.deepEqual(byFace(['a', 'b', 'c', 'd'], { a: 0.4, b: 0.8, c: null }), ['b', 'a', 'c', 'd'])
+  assert.deepEqual(byFace(['a', 'b'], undefined), ['a', 'b'])
 })

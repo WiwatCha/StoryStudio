@@ -204,3 +204,9 @@ details.explain summary { cursor: pointer; color: var(--muted); font-size: 14px;
 details.explain .explain-body { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; max-width: 720px; font-size: 14px; }
 details.explain .explain-body p { margin: 6px 0; }
 p.warn-text.hint { display: block; margin-left: 26px; }
+.face-wrap { position: relative; }
+.face-badge { position: absolute; left: 6px; bottom: 6px; font-size: 12px; line-height: 1.4; white-space: nowrap; padding: 2px 8px; border-radius: 999px; color: #fff; pointer-events: none; }
+.face-badge.lv-good { background: #2e7d4f; }
+.face-badge.lv-check { background: rgba(0,0,0,.6); }
+.face-badge.lv-off { background: #c0392b; }
+.face-badge.lv-none { background: rgba(0,0,0,.55); }
