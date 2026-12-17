@@ -5,6 +5,8 @@ import { Thumb } from './CharacterPage'
 
 const blank = (cid: string): Shot => ({ character_id: cid, size: 'medium', description: '', lighting: 'soft_day', extra: '', candidates: [], chosen: null, warning: false })
 
+const THAI = /[\u0e00-\u0e7f]/
+
 export default function StoryboardPage({ live, meta, onError }: { live: Live | null; meta: Meta; onError: (e: unknown) => void }) {
   const [projects, setProjects] = useState<Project[]>([])
   const [chars, setChars] = useState<Character[]>([])
@@ -64,7 +66,7 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
 
   // take server updates (new candidates, picks) unless the user has unsaved typing
   const withServerResults = (local: Shot[], server: Shot[]) =>
-    local.map(x => { const sv = server.find(y => y.id && y.id === x.id); return sv ? { ...x, candidates: sv.candidates, chosen: sv.chosen, warning: sv.warning } : x })
+    local.map(x => { const sv = server.find(y => y.id && y.id === x.id); return sv ? { ...x, candidates: sv.candidates, chosen: sv.chosen, warning: sv.warning, en: { ...sv.en, ...x.en } } : x })
   useEffect(() => { setShots(cur => dirty.current ? withServerResults(cur, p.shots) : p.shots) }, [p])
 
   const save = async (list = shots) => {
@@ -72,7 +74,7 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
     dirty.current = false
     // keep anything typed while the request was in flight; take ids and results from the server
     setShots(cur => cur.length === saved.shots.length
-      ? cur.map((x, i) => ({ ...x, id: saved.shots[i].id, candidates: saved.shots[i].candidates, chosen: saved.shots[i].chosen, warning: saved.shots[i].warning }))
+      ? cur.map((x, i) => ({ ...x, id: saved.shots[i].id, candidates: saved.shots[i].candidates, chosen: saved.shots[i].chosen, warning: saved.shots[i].warning, en: saved.shots[i].en }))
       : saved.shots)
     return saved
   }
@@ -134,6 +136,17 @@ function Board({ p, chars, live, meta, onError }: { p: Project; chars: Character
                 </select>
                 {s.extra && <span className="muted">เพิ่มเติม: {s.extra}</span>}
               </div>
+              {THAI.test(s.description) && (
+                <details className="adv">
+                  <summary>ปรับละเอียด</summary>
+                  <label>ข้อความภาษาอังกฤษที่ส่งให้โมเดล (แอปแปลให้ตอนสร้างภาพ แก้เองได้)
+                    <textarea rows={2} value={s.en?.[s.description.trim()] ?? ''}
+                      placeholder="ยังไม่ได้แปล แอปจะแปลให้ตอนกดสร้างภาพ"
+                      onChange={e => edit(i, { en: { ...s.en, [s.description.trim()]: e.target.value } })}
+                      onBlur={() => save().catch(onError)} />
+                  </label>
+                </details>
+              )}
               {warn && <div className="warn">⚠️ ฉากย้อนแสงมักทำให้หน้าตัวละครมืดหรือหายไป ลองเลือกแสงข้างหรือแสงด้านหน้าแทน</div>}
             </div>
             <div className="grid shots">

@@ -14,6 +14,7 @@ export type Character = {
 export type Shot = {
   id?: string; character_id: string; size: string; description: string; lighting: string; extra: string
   candidates: string[]; chosen: string | null; warning: boolean
+  en?: Record<string, string>  // English sent to the image model, keyed by the Thai text
 }
 export type Project = { id: string; name: string; style: string; shots: Shot[] }
 export type Meta = {

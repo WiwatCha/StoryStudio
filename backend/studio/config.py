@@ -18,6 +18,10 @@ def defaults() -> dict:
         "flux3_model": str(D / "models-bakeoff" / "flux3-klein-q8"),
         "flux3_float16": True,  # M1 GPUs lack bf16: 435s -> 324s per keyframe, image unchanged
         "edit_engine": "flux3",
+        "translate": True,  # Thai shot text -> English via LM Studio before the image model
+        "lms_bin": str(Path.home() / ".lmstudio" / "bin" / "lms"),
+        "llm_url": "http://localhost:1234/v1",
+        "translate_model": "huihui-qwen3.5-9b-abliterated",
         "ltx_model": str(D / "MLX-VIDEO" / "ltx-2.3-mlx-q4"),
         "data_dir": str(APP / "studio_data"),
         "port": 8790,

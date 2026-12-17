@@ -48,12 +48,14 @@ def view_prompt(view: str, style: str, identity: str = "") -> str:
 
 
 def shot_prompt(shot: dict, identity: str, style: str) -> str:
+    en = shot.get("en") or {}  # English for Thai text, filled in by the queue (studio.translate)
+    desc, extra = shot["description"].strip(), shot.get("extra", "").strip()
     parts = [identity.strip().rstrip("."),
              "The same person from the reference images with identical face, hairstyle and outfit",
-             f"{SIZES[shot['size']][1]}, {shot['description'].strip()}",
+             f"{SIZES[shot['size']][1]}, {en.get(desc, desc)}",
              LIGHTING[shot["lighting"]][1]]
-    if shot.get("extra", "").strip():
-        parts.append(shot["extra"].strip())
+    if extra:
+        parts.append(en.get(extra, extra))
     parts.append(STYLE[style])
     return ". ".join(parts) + ". No text."
 

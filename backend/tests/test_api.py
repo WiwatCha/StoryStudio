@@ -14,9 +14,19 @@ def fake_argv(job):
     return [sys.executable, FAKE, "--out", job["output"], "--sleep", "0.01"]
 
 
+class FakeTranslator:
+    """Stands in for LM Studio: every Thai text gets an English stand-in."""
+    def __init__(self, works=True):
+        self.calls, self.works = [], works
+
+    def translate_many(self, texts):
+        self.calls.append(list(texts))
+        return {t: f"EN<{t}>" for t in texts} if self.works else {}
+
+
 @pytest.fixture
 def client(tmp_path):
-    app = create_app({"data_dir": str(tmp_path / "data")}, argv_for=fake_argv)
+    app = create_app({"data_dir": str(tmp_path / "data")}, argv_for=fake_argv, translator=FakeTranslator())
     with TestClient(app) as c:
         c.app_ref = app
         yield c
@@ -300,3 +310,51 @@ def test_shots_use_chosen_engine(client):
     jobs = client.post(f"/api/projects/{p['id']}/shots/{sid}/reroll", json={"count": 1}).json()["jobs"]
     assert [j["engine"] for j in jobs] == ["flux3"]
     idle(client)
+
+
+def thai_board(c, translator):
+    c.app_ref.state.translator = translator
+    cid = make_locked_character(c)
+    p = c.post("/api/projects", json={"name": "P", "style": "anime"}).json()
+    c.put(f"/api/projects/{p['id']}/shots", json=[
+        {"character_id": cid, "size": "wide", "description": "เธอเดิน", "lighting": "soft_day"},
+        {"character_id": cid, "size": "back", "description": "มองปราสาท", "lighting": "soft_day"}])
+    return p["id"]
+
+
+def test_thai_shots_are_translated_once_before_the_image_model_runs(client):
+    tr = FakeTranslator()
+    pid = thai_board(client, tr)
+    client.post(f"/api/projects/{pid}/generate", json={"count": 2})
+    idle(client)
+    assert tr.calls == [["เธอเดิน", "มองปราสาท"]]  # one LM Studio load for the whole board
+    shots = client.get(f"/api/projects/{pid}").json()["shots"]
+    assert shots[0]["en"] == {"เธอเดิน": "EN<เธอเดิน>"}
+    prompts_run = [j["prompt"] for j in client.get("/api/queue").json()["jobs"] if j["label"].startswith("ช็อต")]
+    assert len(prompts_run) == 4 and all("EN<" in x and "เธอเดิน," not in x for x in prompts_run)
+
+
+def test_edited_english_is_kept_and_used(client):
+    tr = FakeTranslator()
+    pid = thai_board(client, tr)
+    shots = client.get(f"/api/projects/{pid}").json()["shots"]
+    shots[0]["en"] = {"เธอเดิน": "she strolls with a staff"}
+    client.put(f"/api/projects/{pid}/shots", json=shots)
+    sid = shots[0]["id"]
+    client.post(f"/api/projects/{pid}/shots/{sid}/reroll", json={"count": 1})
+    idle(client)
+    job = [j for j in client.get("/api/queue").json()["jobs"] if j["label"].startswith("ช็อต")][-1]
+    assert "she strolls with a staff" in job["prompt"]
+    assert tr.calls == [["มองปราสาท"]]  # only the untranslated shot goes to LM Studio
+    # changing the Thai text drops the old English
+    shots = client.get(f"/api/projects/{pid}").json()["shots"]
+    shots[0]["description"] = "เธอวิ่ง"
+    assert client.put(f"/api/projects/{pid}/shots", json=shots).json()["shots"][0]["en"] == {}
+
+
+def test_lm_studio_down_keeps_thai_and_still_makes_the_image(client):
+    pid = thai_board(client, FakeTranslator(works=False))
+    client.post(f"/api/projects/{pid}/generate", json={"count": 1})
+    idle(client)
+    jobs = [j for j in client.get("/api/queue").json()["jobs"] if j["label"].startswith("ช็อต")]
+    assert [j["status"] for j in jobs] == ["done", "done"] and "เธอเดิน" in jobs[0]["prompt"]

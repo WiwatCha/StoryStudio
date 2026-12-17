@@ -1,0 +1,66 @@
+"""Thai shot text -> short English for the image models, via the local LM Studio server.
+
+The image models read English far better than Thai (Dec 2026 test: a Thai "castle on a hill" gave a grey
+backdrop, the English one gave the castle). Same approach as VN Factory: `lms load` a small model under our
+own identifier, ask the OpenAI-style /chat/completions endpoint, unload again so the image model gets the RAM.
+Any failure returns nothing, so the caller keeps the Thai text and the image is still made.
+"""
+import json
+import re
+import subprocess
+import urllib.request
+from typing import Callable
+
+IDENT = "studio-translate"
+SYSTEM = ("Translate the user's Thai scene description for an image generator into one short, concrete English "
+          "sentence. Keep every object, action and place. Reply with the English sentence only.")
+
+
+def has_thai(text: str) -> bool:
+    return any("฀" <= ch <= "๿" for ch in text or "")
+
+
+def _http_chat(url: str, body: dict) -> str:
+    req = urllib.request.Request(url + "/chat/completions", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        return json.loads(r.read())["choices"][0]["message"].get("content") or ""
+
+
+def _clean(text: str) -> str:
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    return text.strip().strip('"“”').strip()
+
+
+class Translator:
+    def __init__(self, cfg: dict, run: Callable = subprocess.run, chat: Callable[[str, dict], str] | None = _http_chat):
+        self.cfg, self.run, self.chat = cfg, run, chat
+
+    def _lms(self, *args: str):
+        return self.run([self.cfg["lms_bin"], *args], capture_output=True, text=True, timeout=300)
+
+    def translate_many(self, texts: list[str]) -> dict[str, str]:
+        texts = list(dict.fromkeys(t for t in texts if t))
+        if not texts or not self.cfg.get("translate", True):
+            return {}
+        out: dict[str, str] = {}
+        loaded_here = False
+        try:
+            if IDENT not in (self._lms("ps").stdout or ""):
+                loaded_here = True  # set first: a load that fails halfway still gets unloaded
+                self._lms("load", self.cfg["translate_model"], "--identifier", IDENT, "-c", "4096", "-y")
+            for t in texts:
+                body = {"model": IDENT, "temperature": 0.2, "max_tokens": 200, "reasoning_effort": "none",
+                        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": t}]}
+                en = _clean(self.chat(self.cfg["llm_url"], body))
+                if en and not has_thai(en):
+                    out[t] = en
+        except Exception:  # LM Studio missing, not running, model gone: keep the Thai text
+            return {}
+        finally:
+            if loaded_here:  # give the RAM back before the image model starts
+                try:
+                    self._lms("unload", IDENT)
+                except Exception:
+                    pass
+        return out
