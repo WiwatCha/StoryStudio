@@ -53,3 +53,16 @@ def test_disabled_or_nothing_to_do_never_touches_lm_studio():
     assert Translator({**CFG, "translate": False}, run=lms, chat=None).translate_many(["เธอเดิน"]) == {}
     assert Translator(CFG, run=lms, chat=None).translate_many([]) == {}
     assert lms.calls == []
+
+
+def test_character_looks_get_their_own_instructions_in_the_same_load():
+    lms, systems = Lms(), {}
+
+    def chat(url, body):
+        systems[body["messages"][-1]["content"]] = body["messages"][0]["content"]
+        return "x"
+    out = Translator(CFG, run=lms, chat=chat).translate_many(["เธอเดิน"], looks=["ชายผมเงิน"])
+    assert set(out) == {"เธอเดิน", "ชายผมเงิน"}
+    assert [c[0] for c in lms.calls].count("load") == 1
+    assert "she" in systems["เธอเดิน"].lower()
+    assert "she" not in systems["ชายผมเงิน"].lower() and "appearance" in systems["ชายผมเงิน"].lower()

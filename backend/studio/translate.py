@@ -16,6 +16,10 @@ SYSTEM = ("Translate the user's Thai scene description for an image generator in
           "sentence. Keep every object, action and place. The Thai word เธอ always means \"she\" (the character), "
           "never \"you\"; start with \"she\". Reply with the English sentence only.")
 
+LOOK = ("Translate the user's Thai description of a character's appearance for an image generator into concise "
+        "English: a comma-separated list of the person's appearance traits (age, gender, face, hair, clothes, "
+        "accessories). Keep every detail, add nothing, no scene, no action. Reply with the English only.")
+
 
 def has_thai(text: str) -> bool:
     return any("฀" <= ch <= "๿" for ch in text or "")
@@ -40,9 +44,11 @@ class Translator:
     def _lms(self, *args: str):
         return self.run([self.cfg["lms_bin"], *args], capture_output=True, text=True, timeout=300)
 
-    def translate_many(self, texts: list[str]) -> dict[str, str]:
-        texts = list(dict.fromkeys(t for t in texts if t))
-        if not texts or not self.cfg.get("translate", True):
+    def translate_many(self, texts: list[str], looks: list[str] = ()) -> dict[str, str]:
+        """texts: scene sentences; looks: character appearance descriptions. One model load for both."""
+        jobs = [(t, LOOK) for t in dict.fromkeys(x for x in looks if x)]
+        jobs += [(t, SYSTEM) for t in dict.fromkeys(x for x in texts if x) if t not in dict(jobs)]
+        if not jobs or not self.cfg.get("translate", True):
             return {}
         out: dict[str, str] = {}
         loaded_here = False
@@ -50,9 +56,9 @@ class Translator:
             if IDENT not in (self._lms("ps").stdout or ""):
                 loaded_here = True  # set first: a load that fails halfway still gets unloaded
                 self._lms("load", self.cfg["translate_model"], "--identifier", IDENT, "-c", "4096", "-y")
-            for t in texts:
+            for t, system in jobs:
                 body = {"model": IDENT, "temperature": 0.2, "max_tokens": 200, "reasoning_effort": "none",
-                        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": t}]}
+                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": t}]}
                 en = _clean(self.chat(self.cfg["llm_url"], body))
                 if en and not has_thai(en):
                     out[t] = en

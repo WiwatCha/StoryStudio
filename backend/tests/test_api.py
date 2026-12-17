@@ -19,9 +19,10 @@ class FakeTranslator:
     def __init__(self, works=True):
         self.calls, self.works = [], works
 
-    def translate_many(self, texts):
-        self.calls.append(list(texts))
-        return {t: f"EN<{t}>" for t in texts} if self.works else {}
+    def translate_many(self, texts, looks=()):
+        allt = list(looks) + list(texts)
+        self.calls.append(allt)
+        return {t: f"EN<{t}>" for t in allt} if self.works else {}
 
 
 @pytest.fixture
@@ -358,3 +359,63 @@ def test_lm_studio_down_keeps_thai_and_still_makes_the_image(client):
     idle(client)
     jobs = [j for j in client.get("/api/queue").json()["jobs"] if j["label"].startswith("ช็อต")]
     assert [j["status"] for j in jobs] == ["done", "done"] and "เธอเดิน" in jobs[0]["prompt"]
+
+
+TH_LOOK = "ผู้หญิงผมม่วงยาว"
+
+
+def thai_character(c, translator, lock=True):
+    c.app_ref.state.translator = translator
+    cid = c.post("/api/characters", json={"name": "เฟิร์น", "style": "anime", "description": TH_LOOK}).json()["id"]
+    c.post(f"/api/characters/{cid}/hero", json={"count": 1}); idle(c)
+    hero = c.get(f"/api/characters/{cid}").json()["hero_candidates"][0]
+    c.put(f"/api/characters/{cid}/hero", json={"path": hero})
+    c.post(f"/api/characters/{cid}/sheet", json={}); idle(c)
+    if lock:
+        assert c.post(f"/api/characters/{cid}/lock").status_code == 200
+    return cid
+
+
+def ran(c, label_start):
+    return [j for j in c.get("/api/queue").json()["jobs"] if j["label"].startswith(label_start)]
+
+
+def test_thai_character_look_is_translated_for_face_and_sheet(client):
+    tr = FakeTranslator()
+    cid = thai_character(client, tr, lock=False)
+    assert tr.calls == [[TH_LOOK]]  # translated once (first face job), then cached on the character
+    assert client.get(f"/api/characters/{cid}").json()["en"] == {TH_LOOK: f"EN<{TH_LOOK}>"}
+    jobs = ran(client, "เฟิร์น")
+    assert len(jobs) == 5 and all(f"EN<{TH_LOOK}>" in j["prompt"] and TH_LOOK + "." not in j["prompt"] for j in jobs)
+
+
+def test_shots_use_english_look_and_one_batch_for_new_text(client):
+    tr = FakeTranslator()
+    cid = thai_character(client, tr)
+    p = client.post("/api/projects", json={"name": "P", "style": "anime"}).json()
+    client.put(f"/api/projects/{p['id']}/shots", json=[
+        {"character_id": cid, "size": "wide", "description": "เธอเดิน", "lighting": "soft_day"}])
+    client.post(f"/api/projects/{p['id']}/generate", json={"count": 1}); idle(client)
+    assert tr.calls == [[TH_LOOK], ["เธอเดิน"]]
+    shot = ran(client, "ช็อต")[-1]
+    assert f"EN<{TH_LOOK}>" in shot["prompt"] and "EN<เธอเดิน>" in shot["prompt"]
+
+
+def test_english_look_editable_on_a_locked_character(client):
+    tr = FakeTranslator()
+    cid = thai_character(client, tr)
+    r = client.put(f"/api/characters/{cid}/english", json={"english": " girl with long purple hair "})
+    assert r.status_code == 200 and r.json()["en"] == {TH_LOOK: "girl with long purple hair"}
+    p = client.post("/api/projects", json={"name": "P", "style": "anime"}).json()
+    client.put(f"/api/projects/{p['id']}/shots", json=[
+        {"character_id": cid, "size": "close", "description": "smiles", "lighting": "soft_day"}])
+    client.post(f"/api/projects/{p['id']}/generate", json={"count": 1}); idle(client)
+    assert "girl with long purple hair" in ran(client, "ช็อต")[-1]["prompt"]
+    # clearing it means: translate again next time
+    assert client.put(f"/api/characters/{cid}/english", json={"english": ""}).json()["en"] == {}
+
+
+def test_character_look_stays_thai_when_lm_studio_is_off(client):
+    thai_character(client, FakeTranslator(works=False), lock=False)
+    jobs = ran(client, "เฟิร์น")
+    assert [j["status"] for j in jobs] == ["done"] * 5 and all(TH_LOOK in j["prompt"] for j in jobs)
