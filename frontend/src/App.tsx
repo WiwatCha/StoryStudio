@@ -84,7 +84,7 @@ export default function App() {
       {meta && tab === 'voice' && <VoicePage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
         goVideo={() => setTab('video')} goEdit={() => setTab('edit')} />}
       {meta && tab === 'edit' && <EditPage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
-        goVideo={() => setTab('voice')} />}
+        goVideo={() => setTab('voice')} goTab={setTab} />}
       <div className="toasts" role="status">
         {toasts.map(t => (
           <div key={t.id} className="toast" onClick={() => setToasts(x => x.filter(y => y.id !== t.id))}>

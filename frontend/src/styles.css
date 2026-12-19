@@ -320,3 +320,26 @@ button.logo:hover, button.logo.on { background: var(--soft); }
 .guide-now button { margin-right: 8px; }
 .hero-card .row { display: flex; align-items: center; gap: 10px; }
 .hero-card .row select { width: auto; }
+
+/* combined timeline on the edit page */
+.tl .tl-head { flex-wrap: wrap; gap: 8px; }
+.tl .grow { flex: 1; }
+.tl-miss { border: 1px solid var(--line); background: var(--soft); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; color: inherit; }
+.tl-miss.bad { background: #c0392b; color: #fff; border-color: #c0392b; }
+.tl-grid { display: grid; grid-template-columns: 84px 1fr; row-gap: 6px; column-gap: 10px; margin-top: 12px; align-items: center; }
+.tl-label { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.tl-ruler { position: relative; height: 16px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.tl-ruler span { position: absolute; transform: translateX(-50%); bottom: 2px; }
+.tl-track { position: relative; height: 40px; background: var(--soft); border-radius: 8px; }
+.tl-clip { position: absolute; top: 3px; bottom: 3px; border-radius: 6px; overflow: hidden; border: 0; padding: 0 6px; font: inherit; font-size: 12px;
+  white-space: nowrap; text-overflow: ellipsis; color: #fff; cursor: pointer; display: flex; align-items: center; box-shadow: inset 0 0 0 1px #0002; }
+.tl-clip.img { padding: 0; background: #555; }
+.tl-clip.img img { width: 100%; height: 100%; object-fit: cover; }
+.tl-clip .tl-n { position: absolute; left: 4px; top: 3px; background: rgba(0,0,0,.6); border-radius: 6px; padding: 0 5px; font-size: 11px; }
+.tl-clip.vid { background: #3b6ea8; justify-content: center; }
+.tl-clip.voice { background: #2e7d4f; }
+.tl-clip.voice.over { background: #c0392b; }
+.tl-clip.sub { background: #7a5ea8; }
+.tl-clip.music { background: #a8803b; cursor: default; }
+.tl-clip.empty { background: transparent; color: var(--muted); border: 1px dashed var(--muted); box-shadow: none; justify-content: center; }
+.tl-none { font-size: 12px; padding-left: 10px; line-height: 40px; }

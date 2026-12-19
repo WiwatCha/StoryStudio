@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { activeJobs, api, img, type Edit, type Live, type Meta, type Project } from './api'
 import ProjectSide, { NewProject, pickCurrent, useProjects } from './ProjectSide'
 import { clipLength, moveItem } from './journey'
+import { Timeline } from './Timeline'
 
 type Props = {
   live: Live | null; meta: Meta; onError: (e: unknown) => void; sel: string | null; setSel: (id: string) => void
-  goVideo: () => void
+  goVideo: () => void; goTab: (t: 'board' | 'video' | 'voice') => void
 }
 const DEFAULT: Edit = { order: [], trims: {}, xfade: 0.3, subs: {}, burn: true, music: null, music_vol: 0.25, keep_audio: true, strip: true, higgs_credit: true }
 
@@ -25,7 +26,7 @@ export default function EditPage(props: Props) {
   )
 }
 
-function Editor({ p, live, onError, goVideo }: Props & { p: Project }) {
+function Editor({ p, live, onError, goVideo, goTab }: Props & { p: Project }) {
   const usesHiggs = p.shots.some(s => (s.lines ?? []).some(l => l.takes?.find(t => t.path === l.take)?.engine === 'higgs'))
   const [e, setE] = useState<Edit>({ ...DEFAULT, ...p.edit })
   useEffect(() => { setE(x => ({ ...x, music: p.edit?.music ?? null })) }, [p.edit?.music])
@@ -39,11 +40,15 @@ function Editor({ p, live, onError, goVideo }: Props & { p: Project }) {
     && j.status === 'failed' && (j.finished ?? 0) > Date.now() / 1000 - 900
     && !(p.exports ?? []).some(x => x.created > (j.finished ?? 0)))  // a later export worked
 
+  const toClip = (sid: string) => document.getElementById('clip-' + sid)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   if (!p.shots.length || missing >= 0) return (
-    <div className="card empty">
-      <h2>{p.name}</h2>
-      <p>{p.shots.length ? `ช็อต ${missing + 1} ยังไม่มีวิดีโอที่เลือก` : 'เรื่องนี้ยังไม่มีช็อต'} ทำวิดีโอให้ครบทุกช็อตก่อนตัดต่อ</p>
-      <button className="primary" onClick={goVideo}>← ไปขั้นวิดีโอ</button>
+    <div>
+      <div className="card empty">
+        <h2>{p.name}</h2>
+        <p>{p.shots.length ? `ช็อต ${missing + 1} ยังไม่มีวิดีโอที่เลือก` : 'เรื่องนี้ยังไม่มีช็อต'} ทำวิดีโอให้ครบทุกช็อตก่อนตัดต่อ ไทม์ไลน์ด้านล่างบอกว่ายังขาดอะไร</p>
+        <button className="primary" onClick={goVideo}>← ไปขั้นวิดีโอ</button>
+      </div>
+      {p.shots.length > 0 && <Timeline p={p} e={e} order={order} onClip={() => goTab('board')} go={goTab} />}
     </div>
   )
   const frames = (sid: string) => { const s = p.shots.find(x => x.id === sid)!; return s.takes?.find(t => t.path === s.take)?.frames ?? 97 }
@@ -74,13 +79,14 @@ function Editor({ p, live, onError, goVideo }: Props & { p: Project }) {
         : 'ลากเรียงคลิป ตัดหัวท้าย ใส่ซับ เลือกเพลง แล้วกด “ส่งออก MP4”'}</div>
       {failed && !exporting && <div className="warn">⚠️ ส่งออกไม่สำเร็จ: {failed.error?.split('\n').filter(Boolean).pop()}</div>}
 
+      <Timeline p={p} e={e} order={order} onClip={toClip} go={goTab} />
       <div className="timeline">
         {order.map((sid, k) => {
           const s = p.shots.find(x => x.id === sid)!
           const n = ids.indexOf(sid) + 1
           const tr = e.trims[sid] ?? [0, null]
           return (
-            <div key={sid} className={'card clip' + (drag === k ? ' dragging' : '')} draggable
+            <div key={sid} id={'clip-' + sid} className={'card clip' + (drag === k ? ' dragging' : '')} draggable
               onDragStart={() => setDrag(k)} onDragOver={ev => ev.preventDefault()}
               onDrop={() => { if (drag !== null) save({ ...e, order: moveItem(order, drag, k) }); setDrag(null) }}>
               <div className="row"><b>{k + 1}. ช็อต {n}</b><span className="muted">{lens[k].toFixed(1)} วิ · ลากเพื่อสลับ</span></div>

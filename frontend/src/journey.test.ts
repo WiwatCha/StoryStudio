@@ -1,7 +1,7 @@
 // Run: node --test frontend/src/   (Node runs TypeScript directly; nothing to install)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit, mergeLines, faceLevel, byFace, shotStatus, SHOT_STATUS, stepIndex, restLine, splitHistory } from './journey.ts'
+import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit, mergeLines, faceLevel, byFace, shotStatus, SHOT_STATUS, stepIndex, restLine, splitHistory, timelineLayout } from './journey.ts'
 
 const ch = (o: object) => ({ hero: null, hero_candidates: [], views: {}, locked: false, description: 'd', ...o })
 const fullViews = { threeq: 'a', side: 'b', full: 'c', back: 'd' }
@@ -145,4 +145,22 @@ test('image history: newest round on top, the picked image always there, older o
   // images from before times were recorded count as oldest, in their saved order
   assert.deepEqual(splitHistory(['x', 'y', 'e', 'f'], { e: 5, f: 6 }, null, 2), { recent: ['e', 'f'], older: ['x', 'y'] })
   assert.deepEqual(splitHistory(['a', 'b'], undefined, null, 4), { recent: ['a', 'b'], older: [] })
+})
+
+test('combined timeline: one row of shots with image, video and voice placed in time', () => {
+  const shots = [
+    { id: 'a', chosen: 'a.png', take: 'a.mp4', takes: [{ path: 'a.mp4', frames: 96 }], duration: 4,
+      lines: [{ text: 'สวัสดี', offset: 1, take: 'l1.wav', takes: [{ path: 'l1.wav', seconds: 2 }] }] },
+    { id: 'b', chosen: null, take: null, duration: 3, lines: [{ text: 'ยังไม่มีเสียง', offset: 0, take: null }] },
+    { id: 'c', chosen: 'c.png', take: 'c.mp4', takes: [{ path: 'c.mp4', frames: 48 }],
+      lines: [{ text: 'ยาวเกิน', offset: 1, take: 'l3.wav', takes: [{ path: 'l3.wav', seconds: 2 }] }] },
+  ]
+  const t = timelineLayout(shots, ['c', 'a', 'b'], { a: [1, null] }, 0.5)
+  assert.deepEqual(t.clips.map(c => [c.sid, c.n, c.start, c.len, c.image, c.video]),
+    [['c', 3, 0, 2, 'c.png', 'c.mp4'], ['a', 1, 1.5, 3, 'a.png', 'a.mp4'], ['b', 2, 4, 3, null, null]])
+  assert.equal(t.total, 7)
+  // a voice line starts where it sits in its clip (after the trimmed head) and is flagged when it runs past the clip
+  assert.deepEqual(t.clips[0].lines, [{ text: 'ยาวเกิน', start: 1, len: 2, over: true, voiced: true }])
+  assert.deepEqual(t.clips[1].lines, [{ text: 'สวัสดี', start: 1.5, len: 2, over: false, voiced: true }])
+  assert.deepEqual(t.clips[2].lines, [{ text: 'ยังไม่มีเสียง', start: 4, len: 0, over: false, voiced: false }])
 })

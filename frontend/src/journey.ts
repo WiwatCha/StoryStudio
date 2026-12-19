@@ -157,3 +157,27 @@ export function splitHistory(cands: string[], at: Record<string, number> | undef
   if (chosen) newest.add(chosen)
   return { recent: cands.filter(c => newest.has(c)), older: cands.filter(c => !newest.has(c)) }
 }
+
+type TlLine = { text: string; offset: number; take?: string | null; takes?: { path: string; seconds: number }[] }
+type TlShot = { id?: string; chosen: string | null; take?: string | null; takes?: { path: string; frames: number }[]; duration?: number; lines?: TlLine[] }
+/** The combined editing timeline: each shot in play order with its start and length in seconds (clips overlap by
+ * the crossfade), its picked image and video, and its voice lines placed in time. A shot without a video yet
+ * takes its planned length; a line without a voice yet has no length. */
+export function timelineLayout(shots: TlShot[], order: string[], trims: Record<string, [number, number | null]>, xfade: number) {
+  let at = 0
+  const clips = order.map((sid, k) => {
+    const s = shots.find(x => x.id === sid)!
+    const tk = s.takes?.find(t => t.path === s.take)
+    const head = tk ? trims[sid]?.[0] || 0 : 0
+    const len = tk ? clipLength(tk.frames, trims[sid]) : s.duration ?? 4
+    const start = k ? at - xfade : 0
+    at = start + len
+    const lines = (s.lines ?? []).filter(l => l.text).map(l => {
+      const v = l.takes?.find(t => t.path === l.take)
+      const ls = Math.max(0, l.offset - head)
+      return { text: l.text, start: start + ls, len: v ? v.seconds : 0, over: !!v && ls + v.seconds > len, voiced: !!v }
+    })
+    return { sid, n: shots.indexOf(s) + 1, start, len, image: s.chosen, video: tk ? s.take! : null, lines }
+  })
+  return { clips, total: at }
+}
