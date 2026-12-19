@@ -81,3 +81,10 @@ def test_shot_prompt_has_no_double_full_stop():
     s = {"size": "wide", "description": "x", "en": {"x": "she walks."}, "lighting": "soft_day", "extra": ""}
     from studio import prompts
     assert ".." not in prompts.shot_prompt(s, "Asian female.", "real")
+
+
+def test_close_up_keeps_whole_head_in_frame():
+    # 2026-12-19 test: a tight crop cut off forehead and chin and the face drifted; asking for the whole head fixed it
+    p = shot_prompt({"size": "close", "description": "d", "lighting": "window", "extra": ""}, "id", "real")
+    assert "whole head in frame" in p and "forehead, chin" in p
+    assert "whole head" not in shot_prompt({"size": "medium", "description": "d", "lighting": "window"}, "id", "real")

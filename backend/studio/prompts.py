@@ -8,7 +8,8 @@ STYLE_LABELS = {"real": "เหมือนจริง", "anime": "อนิเ
 
 # key -> (Thai label, prompt phrase)
 SIZES = {
-    "close": ("ใกล้", "close-up"),
+    # whole head asked for: a tight crop that cut off forehead and chin made the face drift (test 2026-12-19)
+    "close": ("ใกล้", "close-up, her whole head in frame with the forehead, chin and hair fully visible"),
     "medium": ("กลาง", "medium shot"),
     "wide": ("ไกล", "wide shot"),
     "back": ("ด้านหลัง", "over-the-shoulder shot seen from behind, her hairstyle clearly visible from behind"),
