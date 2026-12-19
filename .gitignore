@@ -25,3 +25,4 @@ docs/ui-review/
 *.token
 .venv/
 node_modules/
+ui-review-local/
