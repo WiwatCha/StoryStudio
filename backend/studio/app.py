@@ -3,6 +3,8 @@
 Run: uvicorn --factory studio.app:create_default --port 8790
 """
 import asyncio
+import os
+import signal
 import fcntl
 import json
 import subprocess
@@ -59,7 +61,16 @@ AI_NOTE = ("วิดีโอนี้สร้างด้วย AI (ภาพ
 SHEET_SEED, SHOT_SEED = 201, 301
 
 
+def watch_parent(pid: int, getppid=os.getppid, stop=lambda: os.kill(os.getpid(), signal.SIGTERM), sleep=time.sleep) -> None:
+    """Stop this server once the app that started it is gone (it quit or crashed), so no server is left behind."""
+    while getppid() == pid:
+        sleep(2)
+    stop()
+
+
 def create_default() -> FastAPI:
+    if os.environ.get("STUDIO_PARENT_PID"):
+        threading.Thread(target=watch_parent, args=(int(os.environ["STUDIO_PARENT_PID"]),), daemon=True).start()
     h = config.home()
     if h:
         h.mkdir(parents=True, exist_ok=True)

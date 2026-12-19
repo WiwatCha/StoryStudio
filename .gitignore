@@ -26,3 +26,4 @@ docs/ui-review/
 .venv/
 node_modules/
 ui-review-local/
+packaging/build/

@@ -66,3 +66,16 @@ def test_packaged_app_uses_its_own_ffmpeg(tmp_path, monkeypatch):
     assert config.defaults(home=tmp_path)["ffmpeg"].endswith("Resources/bin/ffmpeg")
     monkeypatch.delenv("STUDIO_FFMPEG")
     assert config.defaults(home=tmp_path)["ffmpeg"] == "ffmpeg"
+
+
+def test_packaged_app_uses_its_own_uv(tmp_path, monkeypatch):
+    from studio import config
+    monkeypatch.setenv("STUDIO_UV", "/Applications/Story Studio.app/Contents/Resources/bin/uv")
+    assert config.defaults(home=tmp_path)["uv"].endswith("bin/uv")
+
+
+def test_server_stops_when_the_app_that_started_it_is_gone():
+    from studio import app as A
+    calls, parents = [], iter([100, 100, 1])
+    A.watch_parent(100, getppid=lambda: next(parents), stop=lambda: calls.append("stop"), sleep=lambda s: None)
+    assert calls == ["stop"]

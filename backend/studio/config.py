@@ -18,7 +18,8 @@ def packaged(h: Path) -> dict:
     """Defaults of the installed app: engines and models are put under `h` by the first-run setup."""
     e, m = h / "engines", h / "models"
     return {
-        "ffmpeg": os.environ.get("STUDIO_FFMPEG") or "ffmpeg",  # the launcher points this at the copy inside the app
+        "ffmpeg": os.environ.get("STUDIO_FFMPEG") or "ffmpeg",  # the launcher points these at the copies inside the app
+        "uv": os.environ.get("STUDIO_UV") or "uv",
         "zimage_bin": str(e / "image" / "bin" / "mflux-generate-z-image-turbo"),
         "flux2_bin": str(e / "image" / "bin" / "mflux-generate-flux2-edit"),
         "flux3_bin": str(e / "image" / "bin" / "mflux-generate-flux3-edit"),
