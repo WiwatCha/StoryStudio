@@ -117,3 +117,27 @@ export function byFace(cands: string[], faces?: Record<string, number | null>): 
   const v = (c: string) => faces[c] ?? -1
   return cands.map((c, i) => [c, i] as const).sort((a, b) => v(b[0]) - v(a[0]) || a[1] - b[1]).map(x => x[0])
 }
+
+/** One status per shot, shown the same way on the storyboard, video and voice pages. */
+export const SHOT_STATUS = {
+  empty: { icon: '○', label: 'ยังไม่มีภาพ' },
+  working: { icon: '⏳', label: 'กำลังสร้าง' },
+  choose: { icon: '👆', label: 'รอเลือก' },
+  picked: { icon: '✓', label: 'เลือกแล้ว' },
+  check: { icon: '⚠', label: 'ควรตรวจหน้า' },
+} as const
+export type ShotStatusKey = keyof typeof SHOT_STATUS
+type ShotLike = { candidates: string[]; chosen: string | null; faces?: Record<string, number | null> }
+
+/** `busy`: images still queued or being made for this shot. A picked image whose face is off or not measurable
+ * (in a project that scores faces) asks for a check; the 0.3 line is the scorer's own "off" threshold. */
+export function shotStatus(s: ShotLike, busy: number): { key: ShotStatusKey; icon: string; label: string } {
+  const key: ShotStatusKey = busy ? 'working' : !s.candidates.length ? 'empty' : !s.chosen ? 'choose'
+    : s.faces && s.chosen in s.faces && ['off', 'none'].includes(faceLevel(s.faces[s.chosen])) ? 'check' : 'picked'
+  return { key, ...SHOT_STATUS[key] }
+}
+
+/** Next index when moving an item one place with the keyboard, kept inside the list. */
+export function stepIndex(i: number, d: number, n: number): number {
+  return Math.max(0, Math.min(n - 1, i + d))
+}

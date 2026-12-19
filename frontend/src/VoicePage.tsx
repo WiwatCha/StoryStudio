@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ShotStatus } from './ShotStatus'
 import { activeJobs, api, img, waitText, type Character, type Line, type Live, type Meta, type Project, type Shot } from './api'
 import ProjectSide, { NewProject, pickCurrent, useProjects } from './ProjectSide'
 import { duration, lineFit, mergeLines, moveItem } from './journey'
@@ -204,7 +205,7 @@ function ShotLines({ p, s, i, meta, chars, onError, jobsOf }: {
       <div className="video-head">
         {s.take && <video className="key" src={img(s.take)} controls playsInline preload="metadata" />}
         <div className="video-form">
-          <div className="row"><b>ช็อต {i + 1}</b><span className="muted clip">{s.description}</span><span className="badge">คลิปยาว {clip.toFixed(1)} วิ</span></div>
+          <div className="row"><b>ช็อต {i + 1}</b><ShotStatus s={s} /><span className="muted clip">{s.description}</span><span className="badge">คลิปยาว {clip.toFixed(1)} วิ</span></div>
           {lines.map((ln, k) => {
             const take = ln.takes?.find(t => t.path === ln.take)
             const fit = take ? lineFit(ln.offset, take.seconds, clip) : null

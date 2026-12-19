@@ -3,7 +3,8 @@ import { api, BACKLIGHT, img, pendingFor, useEngine, waitText, type Character, t
 import { EnginePicker } from './EnginePicker'
 import { Thumb } from './CharacterPage'
 import ProjectSide, { NewProject, pickCurrent, useProjects } from './ProjectSide'
-import { byFace, duration, faceLevel, keyPick, moveItem, shotEstimate } from './journey'
+import { byFace, duration, faceLevel, keyPick, moveItem, shotEstimate, stepIndex } from './journey'
+import { ShotStatus } from './ShotStatus'
 
 const blank = (cid: string): Shot => ({ character_id: cid, size: 'medium', description: '', lighting: 'soft_day', extra: '', candidates: [], chosen: null, warning: false })
 
@@ -49,7 +50,7 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
   const [zoom, setZoom] = useState<string | null>(null)
   const dirty = useRef(false)
   const [sending, setSending] = useState(false)
-  const [active, setActive] = useState<string | null>(null)  // shot that number keys pick in
+  const [open, setOpen] = useState<number | null>(null)  // shot shown in the side panel; number keys pick in it
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dropAt, setDropAt] = useState<number | null>(null)
 
@@ -58,13 +59,13 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
       if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName)) return
-      const s = shots.find(x => x.id === active)
+      const s = open !== null ? shots[open] : undefined
       const k = s ? keyPick(e.key, s.candidates.length) : null
       if (s && k !== null) api('PUT', `/api/projects/${p.id}/shots/${s.id}/pick`, { path: byFace(s.candidates, s.faces)[k] }).catch(onError)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [shots, active, p.id, onError])
+  }, [shots, open, p.id, onError])
 
   // score faces of images made before the scorer existed (once per project; the server skips anime)
   const scored = useRef<string | null>(null)
@@ -121,13 +122,13 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
     </div>
   )
   const pick = (s: Shot, c: string) => api('PUT', `/api/projects/${p.id}/shots/${s.id}/pick`, { path: c }).catch(onError)
-  const reorder = (from: number, to: number) => {
+  const move = (from: number, to: number) => {
     if (from === to) return
     const n = moveItem(shots, from, to); setShots(n); save(n).catch(onError)
+    if (open !== null) setOpen(open === from ? to : open > from && open <= to ? open - 1 : open < from && open >= to ? open + 1 : open)
   }
   const est = shotEstimate(todo, count, live?.queue.avg, engine || 'flux3')
   const allPicked = shots.length > 0 && shots.every(s => s.chosen)
-  const scrollTo = (sid?: string) => sid && document.getElementById('shot-' + sid)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 
   return (
     <div>
@@ -141,39 +142,62 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
           : <span className="badge">ทุกช็อตมีภาพแล้ว</span>)}
       </div>
       <div className="next">👉 {!shots.length ? 'กด “＋ เพิ่มช็อต” แล้วเขียนว่าเกิดอะไรขึ้นในช็อตเป็นภาษาไทยธรรมดา'
-        : !ready ? 'เขียนคำบรรยายให้ครบทุกช็อต แล้วกดสร้างภาพ'
+        : !ready ? 'แตะการ์ดช็อตแล้วเขียนคำบรรยายให้ครบทุกช็อต จากนั้นกดสร้างภาพ'
         : anyPending ? 'กำลังวาด ภาพจะขึ้นทีละภาพ ปิดหน้านี้ได้ งานยังทำต่อ'
         : todo ? `กดสร้างภาพ: ${todo} ช็อต × ${count} ภาพ ใช้เวลา${duration(est)}`
         : allPicked ? 'ภาพนิ่งครบทุกช็อตแล้ว 🎉 ไปขั้น 4 ทำให้แต่ละช็อตเคลื่อนไหว'
-        : 'แตะเลือกภาพที่ชอบในแต่ละช็อต (ภาพที่เลือกจะขึ้นในแถบด้านบน)'}</div>
-      {shots.length > 0 && (
-        <div className="strip" aria-label="ภาพรวมเรื่อง">
+        : 'แตะการ์ดช็อตเพื่อเปิดแผงด้านข้าง แล้วเลือกภาพที่ชอบ'}</div>
+      <div className={'board-wrap' + (open !== null ? ' with-panel' : '')}>
+        <div className="board" aria-label="กระดานสตอรีบอร์ด (ลากการ์ด หรือกด Alt+ลูกศร เพื่อสลับลำดับ)">
           {shots.map((s, i) => {
-            const pic = s.chosen ?? s.candidates[0]
+            const pic = s.chosen ?? byFace(s.candidates, s.faces)[0]
             const busy = s.id ? pending(s.id) : 0
             return (
-              <button key={s.id ?? 'n' + i} className={'frame' + (s.chosen ? ' picked' : '') + (dropAt === i && dragFrom !== i ? ' drop' : '')}
-                onClick={() => scrollTo(s.id)} title={s.description + ' (ลากเพื่อสลับลำดับ)'}
+              <button key={s.id ?? 'n' + i} className={'shot-card' + (open === i ? ' on' : '') + (dropAt === i && dragFrom !== i ? ' drop-at' : '') + (dragFrom === i ? ' dragging' : '')}
+                onClick={() => setOpen(open === i ? null : i)} title="แตะเพื่อแก้ไข · ลากเพื่อสลับลำดับ"
+                aria-pressed={open === i}
+                onKeyDown={e => {
+                  if (!e.altKey) return
+                  const d = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : 0
+                  if (!d) return
+                  e.preventDefault(); move(i, stepIndex(i, d, shots.length))
+                }}
                 draggable={!!s.id} onDragStart={e => { setDragFrom(i); e.dataTransfer.effectAllowed = 'move' }}
                 onDragOver={e => { e.preventDefault(); setDropAt(i) }} onDragLeave={() => setDropAt(null)}
-                onDrop={e => { e.preventDefault(); if (dragFrom !== null) reorder(dragFrom, i); setDragFrom(null); setDropAt(null) }}
+                onDrop={e => { e.preventDefault(); if (dragFrom !== null) move(dragFrom, i); setDragFrom(null); setDropAt(null) }}
                 onDragEnd={() => { setDragFrom(null); setDropAt(null) }}>
-                {pic ? <img src={img(pic)} alt="" /> : <span className="empty-frame">{busy ? '⏳' : 'ยังไม่มีภาพ'}</span>}
-                <span className="frame-n">{i + 1}</span>
+                <span className="card-pic">
+                  {pic ? <img src={img(pic)} alt="" draggable={false} /> : <span className="empty-frame">{busy ? '⏳' : 'ยังไม่มีภาพ'}</span>}
+                  <span className="frame-n">{i + 1}</span>
+                  {s.candidates.length > 1 && <span className="card-count">{s.candidates.length} ภาพ</span>}
+                </span>
+                <span className="card-body">
+                  <ShotStatus s={s} busy={busy} />
+                  <span className="card-desc">{s.description || <i className="muted">ยังไม่ได้เขียนคำบรรยาย</i>}</span>
+                  <span className="muted card-meta">{meta.sizes[s.size]} · {meta.lighting[s.lighting]}</span>
+                </span>
               </button>
             )
           })}
+          <button className="shot-card add" onClick={() => { const n = [...shots, blank(chars[chars.length - 1].id)]; setShots(n); dirty.current = true; setOpen(n.length - 1) }}>
+            <span>＋ เพิ่มช็อต</span>
+          </button>
         </div>
-      )}
-      {shots.map((s, i) => {
-        const warn = BACKLIGHT.test(s.description + ' ' + s.extra)
-        const wait = s.id ? pending(s.id) : 0
-        return (
-          <div key={s.id ?? 'n' + i} id={s.id ? 'shot-' + s.id : undefined} className={'card shot' + (active && active === s.id ? ' active' : '')}
-            onMouseEnter={() => s.id && setActive(s.id)} onFocus={() => s.id && setActive(s.id)}>
+        {open !== null && shots[open] && (() => {
+          const i = open, s = shots[open]
+          const warn = BACKLIGHT.test(s.description + ' ' + s.extra)
+          const wait = s.id ? pending(s.id) : 0
+          return (
+          <aside key={s.id ?? 'n' + i} className="card shot panel" aria-label={`แก้ไขช็อต ${i + 1}`}>
+            <div className="panel-head">
+              <b>ช็อต {i + 1}</b><ShotStatus s={s} busy={wait} />
+              <span className="grow" />
+              <button className="ghost small" disabled={i === 0} onClick={() => move(i, i - 1)} title="ย้ายไปก่อนหน้า">◀</button>
+              <button className="ghost small" disabled={i === shots.length - 1} onClick={() => move(i, i + 1)} title="ย้ายไปถัดไป">▶</button>
+              <button className="ghost small" onClick={() => setOpen(null)} aria-label="ปิดแผง">✕</button>
+            </div>
             <div className="shot-form">
               <div className="row">
-                <b>ช็อต {i + 1}</b>
                 <select value={s.character_id} onChange={e => edit(i, { character_id: e.target.value })} onBlur={() => save().catch(onError)}>
                   {chars.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
@@ -182,12 +206,8 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
                     <button key={k} className={s.size === k ? 'on' : ''} onClick={() => { const n = shots.map((x, j) => j === i ? { ...x, size: k } : x); setShots(n); save(n).catch(onError) }}>{v}</button>
                   ))}
                 </div>
-                <button className="link danger" onClick={() => {
-                  if (s.candidates.length && !window.confirm(`ลบช็อต ${i + 1} และภาพของช็อตนี้ออกจากเรื่อง?`)) return
-                  const n = shots.filter((_, j) => j !== i); setShots(n); save(n).catch(onError)
-                }}>ลบช็อต</button>
               </div>
-              <textarea rows={2} value={s.description} placeholder="เกิดอะไรขึ้นในช็อตนี้ เช่น เธอนั่งริมหน้าต่างร้านกาแฟ ยิ้มให้สมุดสเก็ตช์"
+              <textarea rows={3} value={s.description} placeholder="เกิดอะไรขึ้นในช็อตนี้ เช่น เธอนั่งริมหน้าต่างร้านกาแฟ ยิ้มให้สมุดสเก็ตช์"
                 onChange={e => edit(i, { description: e.target.value })} onBlur={() => save().catch(onError)} />
               <div className="row">
                 <span className="label">แสง</span>
@@ -239,10 +259,16 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
                 <button className="ghost" type="button" onClick={() => setAsking(null)}>ยกเลิก</button>
               </form>
             )}
-          </div>
-        )
-      })}
-      <button className="ghost wide-btn" onClick={() => { const n = [...shots, blank(chars[chars.length - 1].id)]; setShots(n); dirty.current = true }}>＋ เพิ่มช็อต</button>
+            <div className="row panel-foot">
+              <button className="link danger" onClick={() => {
+                if (s.candidates.length && !window.confirm(`ลบช็อต ${i + 1} และภาพของช็อตนี้ออกจากเรื่อง?`)) return
+                const n = shots.filter((_, j) => j !== i); setShots(n); setOpen(null); save(n).catch(onError)
+              }}>ลบช็อต</button>
+            </div>
+          </aside>
+          )
+        })()}
+      </div>
       <details className="adv"><summary>ปรับละเอียด</summary>
         <EnginePicker meta={meta} value={engine} onChange={setEngine} />
         <label>จำนวนภาพต่อช็อตเมื่อกด “สร้างภาพ”<input type="number" min={1} max={8} value={count} onChange={e => setCount(Number(e.target.value))} /></label>

@@ -1,7 +1,7 @@
 // Run: node --test frontend/src/   (Node runs TypeScript directly; nothing to install)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit, mergeLines, faceLevel, byFace } from './journey.ts'
+import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit, mergeLines, faceLevel, byFace, shotStatus, SHOT_STATUS, stepIndex } from './journey.ts'
 
 const ch = (o: object) => ({ hero: null, hero_candidates: [], views: {}, locked: false, description: 'd', ...o })
 const fullViews = { threeq: 'a', side: 'b', full: 'c', back: 'd' }
@@ -108,4 +108,25 @@ test('face scores: level badge and best-first order, unscored last', () => {
   assert.deepEqual([0.7, 0.5, 0.29, null, undefined].map(faceLevel), ['good', 'check', 'off', 'none', 'none'])
   assert.deepEqual(byFace(['a', 'b', 'c', 'd'], { a: 0.4, b: 0.8, c: null }), ['b', 'a', 'c', 'd'])
   assert.deepEqual(byFace(['a', 'b'], undefined), ['a', 'b'])
+})
+
+test('shot status: one label per shot for every page', () => {
+  const s = (o: object) => ({ candidates: [], chosen: null, ...o })
+  assert.equal(shotStatus(s({}), 0).key, 'empty')
+  assert.equal(shotStatus(s({}), 1).key, 'working')
+  assert.equal(shotStatus(s({ candidates: ['a'], chosen: 'a' }), 2).key, 'working')  // more on the way
+  assert.equal(shotStatus(s({ candidates: ['a', 'b'] }), 0).key, 'choose')
+  assert.equal(shotStatus(s({ candidates: ['a'], chosen: 'a', faces: { a: 0.8 } }), 0).key, 'picked')
+  assert.equal(shotStatus(s({ candidates: ['a'], chosen: 'a' }), 0).key, 'picked')  // anime: no scores
+  assert.equal(shotStatus(s({ candidates: ['a'], chosen: 'a', faces: { a: 0.2 } }), 0).key, 'check')
+  assert.equal(shotStatus(s({ candidates: ['a'], chosen: 'a', faces: { a: null } }), 0).key, 'check')
+  assert.equal(shotStatus(s({ candidates: ['a'], chosen: 'a', faces: { a: 0.45 } }), 0).key, 'picked')
+  assert.deepEqual(['empty', 'working', 'choose', 'picked', 'check'].map(k => SHOT_STATUS[k as keyof typeof SHOT_STATUS].label),
+    ['ยังไม่มีภาพ', 'กำลังสร้าง', 'รอเลือก', 'เลือกแล้ว', 'ควรตรวจหน้า'])
+})
+
+test('reorder by keyboard keeps the list inside its ends', () => {
+  assert.equal(stepIndex(0, -1, 3), 0)
+  assert.equal(stepIndex(0, 1, 3), 1)
+  assert.equal(stepIndex(2, 1, 3), 2)
 })

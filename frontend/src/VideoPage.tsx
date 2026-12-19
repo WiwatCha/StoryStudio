@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ShotStatus } from './ShotStatus'
 import { activeJobs, api, img, waitText, type Live, type Meta, type Project, type Shot } from './api'
 import ProjectSide, { NewProject, pickCurrent, useProjects } from './ProjectSide'
 import { duration, videoEstimate } from './journey'
@@ -96,7 +97,7 @@ function ShotVideo({ p, s, i, meta, onError, jobs, level, setLevel, end, setEnd,
         <img className="key" src={img(s.chosen!)} alt="" />
         <div className="video-form">
           <div className="row">
-            <b>ช็อต {i + 1}</b><span className="muted clip">{s.description}</span>
+            <b>ช็อต {i + 1}</b><ShotStatus s={s} /><span className="muted clip">{s.description}</span>
           </div>
           <label>อะไรเคลื่อนไหวบ้าง (ไทยหรืออังกฤษก็ได้)
             <textarea rows={2} value={motion} onChange={e => setMotion(e.target.value)} onBlur={() => saveMotion()}
