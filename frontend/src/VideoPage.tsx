@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DoRest } from './DoRest'
 import { ShotStatus } from './ShotStatus'
 import { activeJobs, api, img, waitText, type Live, type Meta, type Project, type Shot } from './api'
 import ProjectSide, { NewProject, pickCurrent, useProjects } from './ProjectSide'
@@ -58,12 +59,12 @@ function Videos({ p, live, meta, onError, goBoard, goEdit }: Props & { p: Projec
       <div className="head">
         <h2>{p.name} <small>วิดีโอ · {p.aspect ?? '16:9'}</small></h2>
         {todo.length > 0
-          ? <button className="primary" disabled={sending} onClick={makeAll}>สร้างวิดีโอ {todo.length} ช็อต</button>
+          ? <DoRest n={todo.length} unit="คลิป" secs={videoEstimate(todo.length, quality, live?.queue.avg)} queuedS={live?.queue.eta_s ?? 0} disabled={sending} onClick={makeAll} />
           : allDone && !busy ? <button className="primary" onClick={goEdit}>ไปใส่เสียงพากย์ →</button>
           : <span className="badge">{busy ? `กำลังสร้าง ${busy} คลิป` : 'เลือกวิดีโอให้ครบทุกช็อต'}</span>}
       </div>
       <div className={'next' + (busy ? ' busy' : '')}>👉 {busy ? 'กำลังทำวิดีโอ คลิปจะขึ้นทีละคลิป ปิดหน้านี้ได้ งานยังทำต่อ'
-        : todo.length ? `กดสร้างวิดีโอ: ${todo.length} คลิปแบบ${q?.label ?? ''} ใช้เวลา${duration(videoEstimate(todo.length, quality, live?.queue.avg))}`
+        : todo.length ? `กด “ทำที่เหลือทั้งหมด”: ${todo.length} คลิปแบบ${q?.label ?? ''} ใช้เวลา${duration(videoEstimate(todo.length, quality, live?.queue.avg))} เสร็จแล้วจะแจ้งเตือน`
         : allDone ? 'ทุกช็อตมีวิดีโอแล้ว ดูแล้วเลือกคลิปที่ชอบ แล้วไปขั้น 5 เสียงพากย์ (ข้ามไปตัดต่อได้)'
         : 'แตะคลิปที่ชอบในแต่ละช็อต'}</div>
       <div className="row toolbar">

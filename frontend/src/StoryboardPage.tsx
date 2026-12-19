@@ -3,7 +3,13 @@ import { api, BACKLIGHT, img, pendingFor, useEngine, waitText, type Character, t
 import { EnginePicker } from './EnginePicker'
 import { Thumb } from './CharacterPage'
 import ProjectSide, { NewProject, pickCurrent, useProjects } from './ProjectSide'
-import { byFace, duration, faceLevel, keyPick, moveItem, shotEstimate, stepIndex } from './journey'
+import { byFace, duration, faceLevel, keyPick, moveItem, shotEstimate, splitHistory, stepIndex } from './journey'
+import { DoRest } from './DoRest'
+import { Compare } from './Compare'
+
+/** Images of a shot in panel order: the newest round (and the picked one) best face first, then older rounds. */
+const ordered = (s: Shot) => { const h = splitHistory(s.candidates, s.cand_at, s.chosen, 4); return { list: [...byFace(h.recent, s.faces), ...h.older], older: h.older } }
+const clock = (t?: number) => t ? new Date(t * 1000).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'ก่อนหน้านี้'
 import { ShotStatus } from './ShotStatus'
 
 const blank = (cid: string): Shot => ({ character_id: cid, size: 'medium', description: '', lighting: 'soft_day', extra: '', candidates: [], chosen: null, warning: false })
@@ -48,6 +54,7 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
   const setCount = (n: number) => { setCountRaw(n); localStorage.setItem('shotCount', String(n)) }
   const [asking, setAsking] = useState<{ id: string; text: string } | null>(null)
   const [zoom, setZoom] = useState<string | null>(null)
+  const [compare, setCompare] = useState<number | null>(null)  // full-screen compare, from this shot
   const dirty = useRef(false)
   const [sending, setSending] = useState(false)
   const [open, setOpen] = useState<number | null>(null)  // shot shown in the side panel; number keys pick in it
@@ -58,14 +65,14 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
-      if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName)) return
+      if (compare !== null || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName)) return
       const s = open !== null ? shots[open] : undefined
       const k = s ? keyPick(e.key, s.candidates.length) : null
-      if (s && k !== null) api('PUT', `/api/projects/${p.id}/shots/${s.id}/pick`, { path: byFace(s.candidates, s.faces)[k] }).catch(onError)
+      if (s && k !== null) api('PUT', `/api/projects/${p.id}/shots/${s.id}/pick`, { path: ordered(s).list[k] }).catch(onError)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [shots, open, p.id, onError])
+  }, [shots, open, compare, p.id, onError])
 
   // score faces of images made before the scorer existed (once per project; the server skips anime)
   const scored = useRef<string | null>(null)
@@ -134,9 +141,10 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
     <div>
       <div className="head">
         <h2>{p.name} <small>{meta.styles[p.style]}</small></h2>
-        {(todo > 0 || anyPending > 0 || !shots.length) && <button className="primary" disabled={!ready || !todo || sending || !!anyPending} onClick={generateAll}>
-          {anyPending ? `กำลังสร้าง… (${anyPending} ภาพ)` : !shots.length ? 'เพิ่มช็อตก่อน' : todo ? `สร้างภาพ ${todo} ช็อต` : 'ทุกช็อตมีภาพแล้ว'}
-        </button>}
+        {shots.some(s => s.candidates.length) && <button className="ghost" onClick={() => setCompare(open ?? Math.max(0, shots.findIndex(s => s.candidates.length)))}>⛶ ดูเทียบเต็มจอ</button>}
+        {anyPending > 0 ? <span className="badge">กำลังสร้าง {anyPending} ภาพ</span>
+          : todo > 0 ? <DoRest n={todo} unit="ช็อต" secs={est} queuedS={live?.queue.eta_s ?? 0} disabled={!ready || sending} onClick={generateAll} />
+          : !shots.length && <button className="primary" disabled>เพิ่มช็อตก่อน</button>}
         {!todo && !anyPending && shots.length > 0 && (allPicked
           ? <button className="primary" onClick={goVideo}>ไปทำวิดีโอ →</button>
           : <span className="badge">ทุกช็อตมีภาพแล้ว</span>)}
@@ -144,7 +152,7 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
       <div className="next">👉 {!shots.length ? 'กด “＋ เพิ่มช็อต” แล้วเขียนว่าเกิดอะไรขึ้นในช็อตเป็นภาษาไทยธรรมดา'
         : !ready ? 'แตะการ์ดช็อตแล้วเขียนคำบรรยายให้ครบทุกช็อต จากนั้นกดสร้างภาพ'
         : anyPending ? 'กำลังวาด ภาพจะขึ้นทีละภาพ ปิดหน้านี้ได้ งานยังทำต่อ'
-        : todo ? `กดสร้างภาพ: ${todo} ช็อต × ${count} ภาพ ใช้เวลา${duration(est)}`
+        : todo ? `กด “ทำที่เหลือทั้งหมด”: ${todo} ช็อต × ${count} ภาพ ใช้เวลา${duration(est)} ปิดหน้านี้ได้ เสร็จแล้วจะแจ้งเตือน`
         : allPicked ? 'ภาพนิ่งครบทุกช็อตแล้ว 🎉 ไปขั้น 4 ทำให้แต่ละช็อตเคลื่อนไหว'
         : 'แตะการ์ดช็อตเพื่อเปิดแผงด้านข้าง แล้วเลือกภาพที่ชอบ'}</div>
       <div className={'board-wrap' + (open !== null ? ' with-panel' : '')}>
@@ -233,7 +241,7 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
               {warn && <div className="warn">⚠️ ฉากย้อนแสงมักทำให้หน้าตัวละครมืดหรือหายไป ลองเลือกแสงข้างหรือแสงด้านหน้าแทน</div>}
             </div>
             <div className="grid shots">
-              {byFace(s.candidates, s.faces).map((c, n) => (
+              {ordered(s).list.filter(c => !ordered(s).older.includes(c)).map((c, n) => (
                 <div key={c} className="face-wrap">
                   <Thumb src={c} on={c === s.chosen} onZoom={setZoom} onPick={() => pick(s, c)} />
                   {s.faces && c in s.faces && <FaceBadge v={s.faces[c]}
@@ -244,10 +252,25 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
                 <div key={j.id} className="thumb wide wait">{waitText(j)}</div>
               ))}
             </div>
+            {ordered(s).older.length > 0 && (
+              <details className="history">
+                <summary>ภาพรอบก่อน {ordered(s).older.length} ภาพ (ยังเลือกได้)</summary>
+                <div className="grid shots">
+                  {ordered(s).older.map(c => (
+                    <div key={c} className="face-wrap">
+                      <Thumb src={c} on={c === s.chosen} onZoom={setZoom} onPick={() => pick(s, c)} />
+                      <span className="hist-at">{clock(s.cand_at?.[c])}</span>
+                      {s.faces && c in s.faces && <FaceBadge v={s.faces[c]} />}
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
             {s.candidates.length > 0 && (
               <div className="row">
                 <button className="ghost" disabled={!!wait} onClick={() => reroll(s)}>สุ่มใหม่</button>
                 <button className="ghost" disabled={!!wait} onClick={() => setAsking({ id: s.id!, text: s.extra })}>แก้ด้วยคำพูด</button>
+                <button className="ghost" onClick={() => setCompare(i)}>⛶ เทียบกับต้นแบบ</button>
                 <span className="muted keys">{s.chosen ? '' : 'แตะภาพที่ชอบเพื่อเลือก · '}กดเลข 1–{Math.min(9, s.candidates.length)} เพื่อเลือกได้</span>
               </div>
             )}
@@ -273,6 +296,8 @@ function Board({ p, chars, live, meta, onError, goChars, goVideo }: { p: Project
         <EnginePicker meta={meta} value={engine} onChange={setEngine} />
         <label>จำนวนภาพต่อช็อตเมื่อกด “สร้างภาพ”<input type="number" min={1} max={8} value={count} onChange={e => setCount(Number(e.target.value))} /></label>
       </details>
+      {compare !== null && shots.length > 0 && <Compare shots={shots} chars={chars} start={Math.min(compare, shots.length - 1)}
+        onPick={pick} onClose={si => { setCompare(null); setOpen(si) }} />}
       {zoom && <div className="zoom" onClick={() => setZoom(null)}><img src={img(zoom)} alt="" /></div>}
     </div>
   )

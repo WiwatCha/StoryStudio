@@ -141,6 +141,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 for s in p["shots"]:
                     if s["id"] == t["shot_id"] and rel not in s["candidates"]:
                         s["candidates"].append(rel)
+                        s.setdefault("cand_at", {})[rel] = time.time()  # image history: when each image arrived
                         if v is not False:
                             if s.get("faces_ref") != fref:  # scores against an older reference are dropped
                                 s["faces"], s["faces_ref"] = {}, fref
@@ -519,7 +520,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 desc = (s.get("description") or "").strip()
                 extra = (s.get("extra") or "").strip()
                 en = {**(prev.get("en") or {}), **(s.get("en") or {})}  # the client may send edited English
-                keep = {k: v for k, v in prev.items() if k in ("takes", "take", "motion", "camera", "duration", "lines")
+                keep = {k: v for k, v in prev.items() if k in ("takes", "take", "motion", "camera", "duration", "lines", "cand_at")
                         or (k in ("faces", "faces_ref") and prev.get("character_id") == s["character_id"])}
                 keep.update({k: s[k] for k in ("motion", "camera", "duration") if k in s})
                 en = {k: v.strip() for k, v in en.items()

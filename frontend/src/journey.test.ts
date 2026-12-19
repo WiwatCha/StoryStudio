@@ -1,7 +1,7 @@
 // Run: node --test frontend/src/   (Node runs TypeScript directly; nothing to install)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit, mergeLines, faceLevel, byFace, shotStatus, SHOT_STATUS, stepIndex } from './journey.ts'
+import { charStatus, charNextStep, duration, finishAt, engineName, journeyStep, shotEstimate, moveItem, keyPick, videoEstimate, clipLength, lineFit, mergeLines, faceLevel, byFace, shotStatus, SHOT_STATUS, stepIndex, restLine, splitHistory } from './journey.ts'
 
 const ch = (o: object) => ({ hero: null, hero_candidates: [], views: {}, locked: false, description: 'd', ...o })
 const fullViews = { threeq: 'a', side: 'b', full: 'c', back: 'd' }
@@ -129,4 +129,20 @@ test('reorder by keyboard keeps the list inside its ends', () => {
   assert.equal(stepIndex(0, -1, 3), 0)
   assert.equal(stepIndex(0, 1, 3), 1)
   assert.equal(stepIndex(2, 1, 3), 2)
+})
+
+test('"do the rest" line: count, time and finish clock after what is already queued', () => {
+  const now = new Date(2026, 11, 19, 8, 0)
+  assert.equal(restLine(6, 'ช็อต', 600, 0, now), '6 ช็อต · ราว 10 นาที · เสร็จราว 08:10')
+  assert.equal(restLine(2, 'คลิป', 300, 1200, now), '2 คลิป · ราว 5 นาที · เสร็จราว 08:25')
+  assert.equal(restLine(0, 'ช็อต', 0, 0, now), '')
+})
+
+test('image history: newest round on top, the picked image always there, older ones kept below', () => {
+  const at = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }
+  assert.deepEqual(splitHistory(['a', 'b', 'c', 'd', 'e', 'f'], at, null, 4), { recent: ['c', 'd', 'e', 'f'], older: ['a', 'b'] })
+  assert.deepEqual(splitHistory(['a', 'b', 'c', 'd', 'e', 'f'], at, 'a', 4), { recent: ['a', 'c', 'd', 'e', 'f'], older: ['b'] })
+  // images from before times were recorded count as oldest, in their saved order
+  assert.deepEqual(splitHistory(['x', 'y', 'e', 'f'], { e: 5, f: 6 }, null, 2), { recent: ['e', 'f'], older: ['x', 'y'] })
+  assert.deepEqual(splitHistory(['a', 'b'], undefined, null, 4), { recent: ['a', 'b'], older: [] })
 })

@@ -141,3 +141,19 @@ export function shotStatus(s: ShotLike, busy: number): { key: ShotStatusKey; ico
 export function stepIndex(i: number, d: number, n: number): number {
   return Math.max(0, Math.min(n - 1, i + d))
 }
+
+/** Sub-line of a "do the rest" button: how many, how long, and when it ends after the work already queued. */
+export function restLine(n: number, unit: string, secs: number, queuedS: number, now = new Date()): string {
+  if (!n) return ''
+  return `${n} ${unit} · ${duration(secs)} · ${finishAt(secs + queuedS, now)}`
+}
+
+/** Image history of a shot: the `recent` newest images (plus the picked one) on top, every older image kept below.
+ * Images saved before arrival times were recorded count as oldest. Both lists keep the saved order. */
+export function splitHistory(cands: string[], at: Record<string, number> | undefined, chosen: string | null, recent: number) {
+  if (!at || cands.length <= recent) return { recent: [...cands], older: [] as string[] }
+  const newest = new Set([...cands].map((c, i) => [c, at[c] ?? 0, i] as const)
+    .sort((a, b) => b[1] - a[1] || b[2] - a[2]).slice(0, recent).map(x => x[0]))
+  if (chosen) newest.add(chosen)
+  return { recent: cands.filter(c => newest.has(c)), older: cands.filter(c => !newest.has(c)) }
+}

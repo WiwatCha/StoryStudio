@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DoRest } from './DoRest'
 import { ShotStatus } from './ShotStatus'
 import { activeJobs, api, img, waitText, type Character, type Line, type Live, type Meta, type Project, type Shot } from './api'
 import ProjectSide, { NewProject, pickCurrent, useProjects } from './ProjectSide'
@@ -94,12 +95,13 @@ function Voices({ p, live, meta, onError, goVideo, goEdit }: Props & { p: Projec
       <div className="head">
         <h2>{p.name} <small>เสียงพากย์</small></h2>
         {todo.length > 0
-          ? <button className="primary" onClick={() => api('POST', `/api/projects/${p.id}/voice`).catch(onError)}>สร้างเสียง {todo.length} บรรทัด</button>
+          ? <DoRest n={todo.length} unit="บรรทัด" secs={todo.length * (live?.queue.avg?.tts || 25)} queuedS={live?.queue.eta_s ?? 0}
+              onClick={() => api('POST', `/api/projects/${p.id}/voice`).catch(onError)} />
           : <button className="primary" disabled={busy > 0} onClick={goEdit}>ไปตัดต่อ →</button>}
       </div>
       <div className={'next' + (busy ? ' busy' : '')}>👉 {busy ? `กำลังสร้างเสียง ${busy} บรรทัด ราว${duration(busy * (live?.queue.avg?.tts || 25))}`
         : !lines.length ? 'ตั้งเสียงผู้บรรยายและตัวละคร แล้วพิมพ์บทพูดในแต่ละช็อต (ไม่ใส่ก็ได้ ข้ามไปตัดต่อได้เลย)'
-        : todo.length ? `กดสร้างเสียง: ${todo.length} บรรทัดที่ยังไม่มีเสียง`
+        : todo.length ? `กด “ทำที่เหลือทั้งหมด”: ${todo.length} บรรทัดที่ยังไม่มีเสียง`
         : over ? 'บางบรรทัดยาวกว่าคลิป: ย่อบท เลื่อนจุดเริ่ม หรือไปขั้นวิดีโอกด “ยาวขึ้น”'
         : 'ฟังแล้วเลือกเสียงที่ชอบ แล้วไปขั้น 6 ตัดต่อ'}</div>
 

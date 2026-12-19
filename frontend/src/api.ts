@@ -22,6 +22,7 @@ export type Shot = {
   id?: string; character_id: string; size: string; description: string; lighting: string; extra: string
   candidates: string[]; chosen: string | null; warning: boolean
   faces?: Record<string, number | null>
+  cand_at?: Record<string, number>  // when each image arrived (image history)
   en?: Record<string, string>  // English sent to the image model, keyed by the Thai text
   camera?: string; motion?: string; duration?: number; takes?: Take[]; take?: string | null
   lines?: Line[]
