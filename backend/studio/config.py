@@ -1,12 +1,43 @@
-"""config.json with first-run defaults pointing at the models in ~/Downloads."""
+"""config.json with first-run defaults: the models in ~/Downloads on the development Mac, or the app's own folder
+(STUDIO_HOME, ~/Library/Application Support/Story Studio) when installed from the .dmg."""
 import json
+import os
 from pathlib import Path
 
 D = Path.home() / "Downloads"
 APP = Path(__file__).resolve().parents[2]
 
 
-def defaults() -> dict:
+def home() -> Path | None:
+    """The installed app's own folder, set by the app launcher; None when run from the source checkout."""
+    h = os.environ.get("STUDIO_HOME")
+    return Path(h) if h else None
+
+
+def packaged(h: Path) -> dict:
+    """Defaults of the installed app: engines and models are put under `h` by the first-run setup."""
+    e, m = h / "engines", h / "models"
+    return {
+        "zimage_bin": str(e / "image" / "bin" / "mflux-generate-z-image-turbo"),
+        "flux2_bin": str(e / "image" / "bin" / "mflux-generate-flux2-edit"),
+        "flux3_bin": str(e / "image" / "bin" / "mflux-generate-flux3-edit"),
+        "ltx_bin": str(e / "video" / "bin" / "ltx-2-mlx"),
+        "tts_python": str(e / "voice" / "bin" / "python"),
+        "zimage_model": str(m / "z-image-turbo"),
+        "flux2_model": str(m / "flux2-klein-4b"),
+        "flux3_model": str(m / "flux3-klein"),
+        "flux3_float16": True,
+        "edit_engine": "flux2",  # Apache-2.0 and no Hugging Face login; FLUX 3 is the optional best-quality pack
+        "ltx_model": str(m / "ltx-2.3"),
+        "tts_model": str(m / "voxcpm2-8bit"),
+        "higgs_model": "",
+        "whisper_model": str(m / "whisper-large-v3-turbo"),
+        "face_models": str(m / "face"),
+        "data_dir": str(h / "data"),
+    }
+
+
+def defaults(home: Path | None = None) -> dict:
     mf = D / "ECHOES of LUMEN Asset (M1)" / "zimg-env" / "bin"
     return {
         "zimage_bin": str(mf / "mflux-generate-z-image-turbo"),
@@ -31,12 +62,12 @@ def defaults() -> dict:
         "face_models": str(D / "models-face"),  # YuNet + SFace (OpenCV Zoo), scores realistic faces
         "data_dir": str(APP / "studio_data"),
         "port": 8790,
-    }
+    } | (packaged(Path(home)) if home else {})
 
 
-def load(path: Path) -> dict:
+def load(path: Path, home: Path | None = None) -> dict:
     path = Path(path)
-    cfg = defaults()
+    cfg = defaults(home)
     if path.exists():
         cfg.update(json.loads(path.read_text()))
     path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))

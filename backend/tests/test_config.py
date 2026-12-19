@@ -39,3 +39,22 @@ def test_tilde_paths_from_example_are_expanded(tmp_path):
     from studio import config
     cfg = config.load(p)
     assert cfg["ltx_model"] == str(Path.home() / "Downloads" / "x") and cfg["port"] == 8790
+
+
+def test_packaged_defaults_live_in_the_app_home(tmp_path):
+    """Installed from the .dmg: every model, engine and story lives under the app's own folder, not ~/Downloads."""
+    from studio import config
+    d = config.defaults(home=tmp_path)
+    paths = {k: v for k, v in d.items() if k.endswith(("_bin", "_model", "_python", "_models")) and k not in ("translate_model", "lms_bin") and v}  # LM Studio stays optional, used only if installed
+    assert paths and all(v.startswith(str(tmp_path)) for v in paths.values()), paths
+    assert d["data_dir"] == str(tmp_path / "data")
+    assert d["edit_engine"] == "flux2"  # Apache-2.0, needs no Hugging Face login; FLUX 3 is an optional pack
+    assert d["higgs_model"] == ""  # never offered in the installed app
+
+
+def test_create_default_reads_config_from_the_app_home(tmp_path, monkeypatch):
+    from studio import app as A
+    monkeypatch.setenv("STUDIO_HOME", str(tmp_path))
+    A.create_default()
+    import json
+    assert json.loads((tmp_path / "config.json").read_text())["data_dir"] == str(tmp_path / "data")

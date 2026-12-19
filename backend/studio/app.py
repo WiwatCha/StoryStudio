@@ -19,7 +19,7 @@ import psutil
 from fastapi import Body, FastAPI, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
-from . import config, engines, prompts, voice
+from . import config, engines, prompts, setup, voice
 from .translate import Translator, has_thai
 from .jobs import JobQueue
 from .store import Store
@@ -57,7 +57,10 @@ SHEET_SEED, SHOT_SEED = 201, 301
 
 
 def create_default() -> FastAPI:
-    return create_app(config.load(APP_DIR / "config.json"))
+    h = config.home()
+    if h:
+        h.mkdir(parents=True, exist_ok=True)
+    return create_app(config.load(h / "config.json", h) if h else config.load(APP_DIR / "config.json"))
 
 
 def face_level(v: float | None) -> str:
@@ -68,9 +71,9 @@ def face_level(v: float | None) -> str:
 
 
 def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
-               ui_dir: Path | None = None, translator=None, face_scorer=None) -> FastAPI:
+               ui_dir: Path | None = None, translator=None, face_scorer=None, setup_get=None, tokens=None) -> FastAPI:
     store = Store(Path(cfg["data_dir"]))
-    full_cfg = {**config.defaults(), **cfg}
+    full_cfg = {**config.defaults(config.home()), **cfg}
 
     def on_done(job: dict) -> None:
         t = job.get("target") or {}
@@ -1115,6 +1118,9 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                 await asyncio.sleep(1)
         except (WebSocketDisconnect, RuntimeError):
             pass
+
+    home = cfg.get("home") or config.home()
+    setup.routes(app, Path(home) if home else None, **({"get": setup_get} if setup_get else {}), tokens=tokens)
 
     app.mount("/files", StaticFiles(directory=store.root), name="files")
     dist = Path(ui_dir) if ui_dir else APP_DIR / "frontend" / "dist"
