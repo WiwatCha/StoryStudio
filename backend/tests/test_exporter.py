@@ -134,3 +134,28 @@ def test_render_with_voice_ducks_music(tmp_path):
     assert music_under_voice < music_alone * 0.6  # music dips under the voice
     assert music_after > music_alone * 0.7  # and comes back once the voice ends
     assert exporter.leaks(str(tmp_path / "out.mp4"), ["PROMPT", "Lavf"]) == []
+
+
+def test_ai_label_is_burned_in_a_corner(tmp_path):
+    j = " ".join(exporter.command(spec(tmp_path, ai_label="สร้างด้วย AI", label_ass=str(tmp_path / "label.ass"))))
+    assert j.count("subtitles=") == 2 and "label.ass" in j  # the subtitles, then the label on top
+    assert "label.ass" not in " ".join(exporter.command(spec(tmp_path)))
+    style = next(l for l in exporter.label_ass("สร้างด้วย AI", 512, 320).splitlines() if l.startswith("Style:")).split(",")
+    assert style[10] == "9" and "สร้างด้วย AI" in exporter.label_ass("สร้างด้วย AI", 512, 320)
+
+
+def test_ffmpeg_comes_from_the_spec(tmp_path):
+    assert exporter.command(spec(tmp_path, ffmpeg="/app/bin/ffmpeg"))[0] == "/app/bin/ffmpeg"
+    assert exporter.command(spec(tmp_path))[0] == "ffmpeg"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_render_with_ai_label_and_disclosure_note(tmp_path):
+    make_clip(tmp_path / "a.mp4", "red")
+    s = spec(tmp_path, clips=[{"shot": 1, "path": str(tmp_path / "a.mp4"), "start": 0, "end": None}], subs=[""],
+             ai_label="สร้างด้วย AI", label_ass=str(tmp_path / "label.ass"),
+             disclosure="วิดีโอนี้สร้างด้วย AI", disclosure_file=str(tmp_path / "ai.txt"))
+    (tmp_path / "spec.json").write_text(json.dumps(s, ensure_ascii=False))
+    r = subprocess.run(["python", exporter.__file__, str(tmp_path / "spec.json")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "ai.txt").read_text(encoding="utf-8").startswith("วิดีโอนี้สร้างด้วย AI")

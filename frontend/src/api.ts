@@ -30,7 +30,7 @@ export type Shot = {
 export type Draft = { id?: string; character_id: string; size: string; description: string; en: string; lighting: string; camera: string; motion: string; duration: number }
 export type Edit = {
   order: string[]; trims: Record<string, [number, number | null]>; xfade: number; subs: Record<string, string>
-  burn: boolean; music: string | null; music_vol: number; keep_audio: boolean; strip: boolean; higgs_credit?: boolean
+  burn: boolean; music: string | null; music_vol: number; keep_audio: boolean; strip: boolean; higgs_credit?: boolean; ai_label?: boolean; ai_note?: boolean
 }
 export type Project = {
   id: string; name: string; style: string; shots: Shot[]; aspect?: string

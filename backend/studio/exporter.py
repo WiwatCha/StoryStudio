@@ -47,8 +47,20 @@ def probe_text(stderr: str) -> tuple[float, bool]:
     return dur, bool(re.search(r"Stream #\S+.*Audio:", stderr))
 
 
-def probe(path: str) -> tuple[float, bool]:
-    return probe_text(subprocess.run(["ffmpeg", "-hide_banner", "-i", path], capture_output=True, text=True).stderr)
+def probe(path: str, ffmpeg: str = "ffmpeg") -> tuple[float, bool]:
+    return probe_text(subprocess.run([ffmpeg, "-hide_banner", "-i", path], capture_output=True, text=True).stderr)
+
+
+def label_ass(text: str, w: int, h: int) -> str:
+    """An ASS file that shows `text` small and half-transparent in the top-right corner for the whole video."""
+    size = max(10, round(h / 26))
+    return ("[Script Info]\nScriptType: v4.00+\n"
+            f"PlayResX: {w}\nPlayResY: {h}\n\n[V4+ Styles]\n"
+            "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, "
+            "Alignment, MarginL, MarginR, MarginV\n"
+            f"Style: L,{FONT},{size},&H40FFFFFF,&H80000000,&H00000000,0,1,1,0,9,10,10,8\n\n"
+            "[Events]\nFormat: Layer, Start, End, Style, Text\n"
+            f"Dialogue: 0,0:00:00.00,9:59:59.00,L,{text}\n")
 
 
 def _esc(path: str) -> str:
@@ -81,7 +93,7 @@ def command(spec: dict) -> list[str]:
     lens = _lengths(spec)
     x = min(x, *(d / 2 for d in lens)) if len(clips) > 1 else 0.0
     total = sum(lens) - x * (len(clips) - 1)
-    args = ["ffmpeg", "-y", "-hide_banner", "-v", "error", "-stats"]
+    args = [spec.get("ffmpeg") or "ffmpeg", "-y", "-hide_banner", "-v", "error", "-stats"]
     for c in clips:
         args += ["-i", c["path"]]
     if spec.get("music"):
@@ -119,9 +131,13 @@ def command(spec: dict) -> list[str]:
     if spec.get("burn") and any((t or "").strip() for t in spec.get("subs") or []):
         size = max(14, round(18 * 288 / 320))  # libass scales from a 288-line canvas
         f.append(f"[vj]subtitles=filename={_esc(spec.get('srt_filter') or spec['srt'])}:force_style='FontName={FONT},FontSize={size},"
-                 f"Outline=1.6,Shadow=0,MarginV=22'[vf]")
+                 f"Outline=1.6,Shadow=0,MarginV=22'[vs]")
     else:
-        f.append("[vj]null[vf]")
+        f.append("[vj]null[vs]")
+    if spec.get("ai_label"):  # a small "made with AI" mark in the top-right corner, the whole video long
+        f.append(f"[vs]subtitles=filename={_esc(spec['label_ass'])}[vf]")
+    else:
+        f.append("[vs]null[vf]")
     if voices:  # each line placed where its shot starts on the final timeline, plus its offset
         starts = [a for a, _ in timeline(lens, x)]
         for k, v in enumerate(voices):
@@ -197,7 +213,7 @@ def main(argv: list[str]) -> int:
         if not Path(c["path"]).exists():
             print(f"ช็อต {c['shot']}: ไม่พบไฟล์วิดีโอที่เลือกไว้ ({Path(c['path']).name})", flush=True)
             return 1
-        c["duration"], c["audio"] = probe(c["path"])
+        c["duration"], c["audio"] = probe(c["path"], spec.get("ffmpeg") or "ffmpeg")
     clamp(spec)
     if spec.get("music") and not Path(spec["music"]).exists():
         print("ไม่พบไฟล์เพลง", flush=True)
@@ -214,6 +230,8 @@ def main(argv: list[str]) -> int:
         safe = Path(tempfile.mkdtemp()) / "subs.srt"  # a plain path for the filtergraph (no quotes or colons)
         shutil.copy(spec["srt"], safe)
         spec["srt_filter"] = str(safe)
+    if spec.get("ai_label"):
+        Path(spec["label_ass"]).write_text(label_ass(spec["ai_label"], int(spec["width"]), int(spec["height"])), encoding="utf-8")
     print(f"ตัดต่อ {len(spec['clips'])} ช็อต ยาว {sum(lens) - x * (len(lens) - 1):.1f} วินาที", flush=True)
     r = subprocess.run(command(spec))
     if r.returncode != 0 or not out.exists():
@@ -223,13 +241,15 @@ def main(argv: list[str]) -> int:
         Path(spec["credits_file"]).write_text(
             "ใส่ข้อความนี้ในคำอธิบายคลิปให้เห็นชัด (ไม่ใช่ซ่อนท้ายเครดิต)\n"
             "Put this in the video description, clearly visible:\n\n" + spec["credits"] + "\n", encoding="utf-8")
+    if spec.get("disclosure"):
+        Path(spec["disclosure_file"]).write_text(spec["disclosure"] + "\n", encoding="utf-8")
     strip = spec.get("strip", True)
     for s in spec.get("stills") or []:
         Path(s["dst"]).parent.mkdir(parents=True, exist_ok=True)
         if strip and s["src"].lower().endswith(".png"):
             clean_png(s["src"], s["dst"])
         elif strip:
-            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", s["src"], "-map_metadata", "-1",
+            subprocess.run([spec.get("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-i", s["src"], "-map_metadata", "-1",
                             "-fflags", "+bitexact", "-flags", "+bitexact", s["dst"]], check=True)
         else:
             shutil.copy(s["src"], s["dst"])

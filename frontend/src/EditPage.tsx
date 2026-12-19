@@ -8,7 +8,7 @@ type Props = {
   live: Live | null; meta: Meta; onError: (e: unknown) => void; sel: string | null; setSel: (id: string) => void
   goVideo: () => void; goTab: (t: 'board' | 'video' | 'voice') => void
 }
-const DEFAULT: Edit = { order: [], trims: {}, xfade: 0.3, subs: {}, burn: true, music: null, music_vol: 0.25, keep_audio: true, strip: true, higgs_credit: true }
+const DEFAULT: Edit = { order: [], trims: {}, xfade: 0.3, subs: {}, burn: true, music: null, music_vol: 0.25, keep_audio: true, strip: true, higgs_credit: true, ai_label: false, ai_note: true }
 
 export default function EditPage(props: Props) {
   const { live, meta, onError, sel, setSel } = props
@@ -124,6 +124,11 @@ function Editor({ p, live, onError, goVideo, goTab }: Props & { p: Project }) {
         <label className="check strong"><input type="checkbox" checked={e.strip} onChange={ev => save({ ...e, strip: ev.target.checked })} />
           ล้าง metadata ตอนส่งออก</label>
         <p className="muted hint">ไม่มี prompt ชื่อโมเดล หรือที่อยู่ไฟล์ติดไปกับวิดีโอและภาพนิ่ง (บันทึกที่มาไว้ในเครื่องนี้แทน)</p>
+        <label className="check strong"><input type="checkbox" checked={e.ai_label ?? false} onChange={ev => save({ ...e, ai_label: ev.target.checked })} />
+          ใส่ป้าย “สร้างด้วย AI” มุมขวาบนของวิดีโอ</label>
+        <label className="check"><input type="checkbox" checked={e.ai_note ?? true} onChange={ev => save({ ...e, ai_note: ev.target.checked })} />
+          ทำไฟล์ข้อความ “AI.txt” ข้างวิดีโอ ไว้คัดลอกไปใส่คำอธิบายคลิป</label>
+        <p className="muted hint">หลายแพลตฟอร์ม (YouTube, TikTok, Facebook) ให้ติดป้ายว่าเป็นเนื้อหาที่สร้างด้วย AI ตอนอัปโหลด และเงื่อนไขของ FLUX กับ VoxCPM ก็ขอให้บอกผู้ชม</p>
         {usesHiggs && <>
           <label className="check strong"><input type="checkbox" checked={e.higgs_credit ?? true}
             onChange={ev => save({ ...e, higgs_credit: ev.target.checked })} />ทำไฟล์เครดิต Higgs ให้ด้วย</label>

@@ -58,3 +58,11 @@ def test_create_default_reads_config_from_the_app_home(tmp_path, monkeypatch):
     A.create_default()
     import json
     assert json.loads((tmp_path / "config.json").read_text())["data_dir"] == str(tmp_path / "data")
+
+
+def test_packaged_app_uses_its_own_ffmpeg(tmp_path, monkeypatch):
+    from studio import config
+    monkeypatch.setenv("STUDIO_FFMPEG", "/Applications/Story Studio.app/Contents/Resources/bin/ffmpeg")
+    assert config.defaults(home=tmp_path)["ffmpeg"].endswith("Resources/bin/ffmpeg")
+    monkeypatch.delenv("STUDIO_FFMPEG")
+    assert config.defaults(home=tmp_path)["ffmpeg"] == "ffmpeg"

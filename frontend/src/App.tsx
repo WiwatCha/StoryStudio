@@ -8,10 +8,11 @@ import EditPage from './EditPage'
 import VoicePage from './VoicePage'
 import HomePage from './HomePage'
 import SetupPage, { useSetup } from './SetupPage'
+import LicencesPage from './LicencesPage'
 import QueueBar from './QueueBar'
 import { journeyStep } from './journey'
 
-export type Tab = 'setup' | 'home' | 'char' | 'story' | 'board' | 'video' | 'voice' | 'edit'
+export type Tab = 'setup' | 'licences' | 'home' | 'char' | 'story' | 'board' | 'video' | 'voice' | 'edit'
 type Toast = { id: number; text: string }
 
 const STEPS: { n: number; tab?: Tab; label: string }[] = [
@@ -70,15 +71,17 @@ export default function App() {
           ))}
         </nav>
         <div className="tools">
-          {setup?.packaged && <button onClick={() => setTab('setup')} title="โมเดลและใบอนุญาต">⚙️</button>}
+          {setup?.packaged && <button onClick={() => setTab('setup')} title="โมเดล">⚙️</button>}
+          <button onClick={() => setTab('licences')} title="ใบอนุญาต">ⓘ</button>
           {notify !== null && <button className={notify ? '' : 'off'} onClick={toggleNotify}
             title={notify ? 'แจ้งเตือนเมื่องานเสร็จ: เปิด (กดเพื่อปิด)' : 'แจ้งเตือนเมื่องานเสร็จ: ปิด (กดเพื่อเปิด)'}>{notify ? '🔔' : '🔕'}</button>}
           <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             title={theme === 'dark' ? 'เปลี่ยนเป็นธีมสว่าง' : 'เปลี่ยนเป็นธีมมืด'}>{theme === 'dark' ? '☀️' : '🌙'}</button>
         </div>
       </header>
-      {meta && setup?.packaged && (needSetup || tab === 'setup') && <SetupPage s={setup} reload={reloadSetup} onError={onError} done={() => setTab('home')} />}
-      {!needSetup && tab !== 'setup' && <>
+      {meta && setup?.packaged && tab !== 'licences' && (needSetup || tab === 'setup') && <SetupPage s={setup} reload={reloadSetup} onError={onError} done={() => setTab('home')} />}
+      {tab === 'licences' && <LicencesPage s={setup} back={() => setTab(needSetup ? 'setup' : 'home')} />}
+      {!needSetup && tab !== 'setup' && tab !== 'licences' && <>
       {meta && tab === 'home' && <HomePage live={live} meta={meta} onError={onError}
         open={(id, t) => { if (id) setPid(id); setTab(t) }} />}
       {meta && tab === 'char' && <CharacterPage live={live} meta={meta} onError={onError} goBoard={() => setTab('story')} />}

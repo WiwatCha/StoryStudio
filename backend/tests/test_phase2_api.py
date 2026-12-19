@@ -1,3 +1,4 @@
+from pathlib import Path
 """Phase 2 API: story plan -> shots, videos (takes), edit + export. Model runs are faked."""
 import json
 import sys
@@ -247,3 +248,19 @@ def test_redo_one_draft_shot_replaces_only_that_shot(c):
     idle(c)
     nd = c.get(f"/api/projects/{p['id']}").json()["draft"]
     assert nd[0] == d[0] and nd[1]["description"] == "เธอหันหลัง" and nd[1]["id"] == d[1]["id"]
+
+
+def test_export_can_mark_the_video_as_made_with_ai(c):
+    pid, p, _ = shots_with_keyframes(c)
+    for s in p["shots"]:
+        c.post(f"/api/projects/{pid}/shots/{s['id']}/video", json={"quality": "draft"})
+    idle(c)
+    e = c.put(f"/api/projects/{pid}/edit", json={}).json()["edit"]
+    assert e["ai_label"] is False and e["ai_note"] is True  # a note beside the video by default; the mark is a choice
+    spec = json.loads(open(c.post(f"/api/projects/{pid}/export").json()["job"]["input"]).read())
+    assert not spec.get("ai_label") and "AI" in spec["disclosure"] and spec["disclosure_file"].endswith(".txt")
+    idle(c)
+    c.put(f"/api/projects/{pid}/edit", json={"ai_label": True, "ai_note": False})
+    spec = json.loads(open(c.post(f"/api/projects/{pid}/export").json()["job"]["input"]).read())
+    assert spec["ai_label"] == "สร้างด้วย AI" and spec["label_ass"].endswith(".ass") and not spec.get("disclosure")
+    assert Path(spec["label_ass"]).parent != Path(spec["output"]).parent  # not shipped in the export folder

@@ -366,3 +366,7 @@ button.logo:hover, button.logo.on { background: var(--soft); }
 .pack label.check { position: static; background: none; color: inherit; width: auto; height: auto; display: flex; border-radius: 0; font-weight: 400; margin: 8px 0; }
 .pack .engine-line { font-size: 14px; padding: 6px 0; border-bottom: 1px dashed var(--line); margin-bottom: 4px; }
 .pack .found { white-space: nowrap; display: inline-block; }
+.licences .grow { flex: 1; }
+table.lic { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.lic td { padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.lic td:first-child { width: 42%; }
