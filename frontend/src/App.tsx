@@ -6,10 +6,11 @@ import StoryPage from './StoryPage'
 import VideoPage from './VideoPage'
 import EditPage from './EditPage'
 import VoicePage from './VoicePage'
+import HomePage from './HomePage'
 import QueueBar from './QueueBar'
 import { journeyStep } from './journey'
 
-export type Tab = 'char' | 'story' | 'board' | 'video' | 'voice' | 'edit'
+export type Tab = 'home' | 'char' | 'story' | 'board' | 'video' | 'voice' | 'edit'
 type Toast = { id: number; text: string }
 
 const STEPS: { n: number; tab?: Tab; label: string }[] = [
@@ -22,7 +23,7 @@ const STEPS: { n: number; tab?: Tab; label: string }[] = [
 ]
 
 export default function App() {
-  const [tab, setTabRaw] = useState<Tab>(() => (localStorage.getItem('tab') as Tab) || 'char')
+  const [tab, setTabRaw] = useState<Tab>(() => (localStorage.getItem('tab') as Tab) || 'home')
   const setTab = (t: Tab) => { setTabRaw(t); localStorage.setItem('tab', t); window.scrollTo(0, 0) }
   const [pid, setPidRaw] = useState<string | null>(() => localStorage.getItem('project'))
   const setPid = (id: string) => { setPidRaw(id); if (id !== 'new') localStorage.setItem('project', id) }
@@ -51,7 +52,7 @@ export default function App() {
   return (
     <div className="app">
       <header>
-        <b className="logo">Story Studio</b>
+        <button className={'logo' + (tab === 'home' ? ' on' : '')} onClick={() => setTab('home')} title="หน้าแรก: เรื่องทั้งหมด เทมเพลต และเริ่มจากประโยคเดียว">⌂ Story Studio</button>
         <nav className="steps" aria-label="ขั้นตอน">
           {STEPS.map((s, i) => (
             <span key={s.n} className="step-wrap">
@@ -71,6 +72,8 @@ export default function App() {
             title={theme === 'dark' ? 'เปลี่ยนเป็นธีมสว่าง' : 'เปลี่ยนเป็นธีมมืด'}>{theme === 'dark' ? '☀️' : '🌙'}</button>
         </div>
       </header>
+      {meta && tab === 'home' && <HomePage live={live} meta={meta} onError={onError}
+        open={(id, t) => { if (id) setPid(id); setTab(t) }} />}
       {meta && tab === 'char' && <CharacterPage live={live} meta={meta} onError={onError} goBoard={() => setTab('story')} />}
       {meta && tab === 'story' && <StoryPage live={live} meta={meta} onError={onError} sel={pid} setSel={setPid}
         goBoard={() => setTab('board')} goChars={() => setTab('char')} />}
