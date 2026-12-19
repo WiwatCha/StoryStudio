@@ -164,7 +164,10 @@ function Guide({ p, live, meta, onError, open, close }: {
           <button className="ghost" onClick={() => open(p.id, 'story')}>แก้ช็อตก่อน</button>
           <span className="muted"> วาดช็อตละ {count} ภาพ ใช้เวลา{duration(shotEstimate(p.draft!.length, count, live?.queue.avg, engine || 'flux3'))}</span>
         </>}
-        {stage === 'draw' && <p>🎨 กำลังวาด ได้แล้ว {made}/{p.shots.length} ช็อต · {duration(drawLeft)} · {finishAt(live?.queue.eta_s || drawLeft) || 'ใกล้เสร็จ'} ปิดหน้านี้ได้ เสร็จแล้วจะแจ้งเตือน
+        {stage === 'draw' && !drawing && <><p>ยังมี {p.shots.length - made} ช็อตที่ไม่มีภาพ (งานวาดหยุดหรือไม่สำเร็จ)</p>
+          <button className="primary" onClick={() => api('POST', `/api/projects/${p.id}/generate`, { count, engine }).catch(onError)}>วาดช็อตที่เหลือ</button>
+          <button className="ghost" onClick={() => open(p.id, 'board')}>เปิดสตอรีบอร์ด</button></>}
+        {stage === 'draw' && drawing > 0 && <p>🎨 กำลังวาด ได้แล้ว {made}/{p.shots.length} ช็อต · {duration(drawLeft)} · {finishAt(live?.queue.eta_s || drawLeft) || 'ใกล้เสร็จ'} ปิดหน้านี้ได้ เสร็จแล้วจะแจ้งเตือน
           {' '}<button className="link" onClick={() => open(p.id, 'board')}>ดูภาพที่เสร็จแล้ว →</button></p>}
         {stage === 'pick' && <><p>ภาพครบทุกช็อตแล้ว เหลือเลือกภาพที่ชอบช็อตละ 1 ภาพ</p>
           <button className="primary" onClick={() => open(p.id, 'board')}>ไปเลือกภาพ →</button></>}
