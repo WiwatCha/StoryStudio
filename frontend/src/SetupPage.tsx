@@ -3,8 +3,9 @@ import { api } from './api'
 import { packCheck, pct } from './setupView'
 
 type Model = { id: string; name: string; use: string; gb: number; licence: string; licence_url: string; terms?: string; gated?: boolean; convert?: string; installed: boolean; repo?: string; found?: string | null; in_place?: string | null }
-type Pack = { id: string; name: string; about: string; required: boolean; gb: number; installed: boolean; models: Model[] }
-export type Setup = { packaged: boolean; ready: boolean; packs?: Pack[]; free_gb?: number; ram_gb?: number; apple_silicon?: boolean
+type Pack = { id: string; name: string; about: string; required: boolean; gb: number; installed: boolean; models: Model[]; engine: string }
+type Engine = { id: string; name: string; version: string; installed: boolean; in_place?: string | null; found?: string | null }
+export type Setup = { packaged: boolean; ready: boolean; packs?: Pack[]; engines?: Engine[]; free_gb?: number; ram_gb?: number; apple_silicon?: boolean
   installing?: string | null; model?: string | null; done?: number; total?: number; error?: string | null; need_login?: boolean; has_token?: boolean }
 
 export function useSetup() {
@@ -42,16 +43,22 @@ export default function SetupPage({ s, reload, onError, done }: { s: Setup; relo
           const c = packCheck({ ...p, models: p.models.filter(m => !m.installed && !m.found) }, mac)
           const busy = s.installing === p.id
           const toGet = p.models.filter(m => !m.installed && !m.found)  // only these need a download
+          const eng = s.engines?.find(e => e.id === p.engine)
+          const useAll = [...(eng && !eng.installed && eng.found ? [eng.id] : []), ...p.models.filter(m => !m.installed && m.found).map(m => m.id)]
           const gated = toGet.some(m => m.gated)
           return (
             <div key={p.id} className={'card pack' + (p.installed ? ' done' : '')}>
               <div className="row"><b>{p.name}</b>{p.required && <span className="chip">จำเป็น</span>}
                 <span className="grow" /><span className="muted">{p.gb} GB</span></div>
               <p className="muted">{p.about}</p>
+              {eng && <div className="engine-line">{eng.installed ? '✓' : '○'} {eng.name} {eng.version}
+                {eng.in_place && <span className="chip ready found">ใช้จากที่เดิม</span>}
+                {!eng.installed && eng.found && <span className="chip ready found">พบในเครื่องแล้ว</span>}
+                {!eng.installed && !eng.found && <span className="muted small"> · สร้างใหม่ตอนติดตั้ง (ราว 1 GB)</span>}</div>}
               <ul className="models">{p.models.map(m => (
                 <li key={m.id}>
                   {m.installed ? '✓' : '○'} <b>{m.name}</b> <span className="muted">· {m.use} · {m.gb} GB</span>
-                  {m.in_place && <span className="chip ready found">พบในเครื่องแล้ว ✓ ใช้จากที่เดิม</span>}
+                  {m.in_place && <span className="chip ready found">ใช้จากที่เดิม</span>}
                   {!m.installed && m.found && <span className="found-row"><span className="chip ready found">พบในเครื่องแล้ว</span>
                     <button className="link" onClick={() => use(m.id)}>ใช้ที่มีอยู่ (ไม่ต้องโหลด)</button>
                     <span className="muted small path">{m.found}</span></span>}
@@ -62,10 +69,10 @@ export default function SetupPage({ s, reload, onError, done }: { s: Setup; relo
                   <br />
                   <a href={m.licence_url} target="_blank" rel="noreferrer">{m.licence}</a>{m.terms && <span className="terms"> · {m.terms}</span>}
                 </li>))}</ul>
-              {!p.installed && p.models.some(m => !m.installed && m.found) && !busy &&
-                <button className="primary use-all" onClick={() => p.models.filter(m => !m.installed && m.found).reduce(
-                  (q, m) => q.then(() => api('POST', '/api/setup/use', { model: m.id })), Promise.resolve() as Promise<unknown>).then(reload).catch(onError)}>
-                  ใช้ {p.models.filter(m => !m.installed && m.found).length} โมเดลที่พบในเครื่อง (ไม่ต้องดาวน์โหลด)</button>}
+              {!p.installed && useAll.length > 0 && !busy &&
+                <button className="primary use-all" onClick={() => useAll.reduce(
+                  (q, id) => q.then(() => api('POST', '/api/setup/use', { model: id })), Promise.resolve() as Promise<unknown>).then(reload).catch(onError)}>
+                  ใช้ของที่พบในเครื่อง {useAll.length} อย่าง (ไม่ต้องดาวน์โหลด)</button>}
               {p.installed ? <span className="chip ready">ติดตั้งแล้ว</span> : busy ? (
                 <div className="dl">
                   <div className="muted">กำลังโหลด {p.models.find(m => m.id === s.model)?.name ?? ''} · {pct(s.done ?? 0, s.total ?? 0)}%
@@ -73,7 +80,7 @@ export default function SetupPage({ s, reload, onError, done }: { s: Setup; relo
                   <div className="bar"><i style={{ width: `${pct(s.done ?? 0, s.total ?? 0)}%` }} /></div>
                   <div className="muted small">ปิดแอปได้ เปิดใหม่แล้วกดติดตั้งอีกครั้ง จะโหลดต่อจากที่ค้าง</div>
                 </div>
-              ) : toGet.length > 0 && <>
+              ) : (toGet.length > 0 || (eng && !eng.installed && !eng.found)) && <>
                 {gated && <div className="login">
                   <p className="small">โมเดลนี้ต้อง ① เข้าสู่ระบบ Hugging Face ② กดยอมรับเงื่อนไขในหน้าโมเดล
                     ③ สร้าง token (สิทธิ์ read) แล้ววางที่นี่ เก็บไว้ใน Keychain ของ Mac เท่านั้น</p>
@@ -85,7 +92,7 @@ export default function SetupPage({ s, reload, onError, done }: { s: Setup; relo
                   ฉันอ่านและยอมรับเงื่อนไขการใช้ของโมเดลในชุดนี้</label>
                 {c.warn && <div className={c.ok ? 'warn-text small' : 'warn'}>{c.warn}</div>}
                 <button className="primary" disabled={!accepted[p.id] || !c.ok || !!s.installing || (gated && !s.has_token)} onClick={() => install(p)}>
-                  ดาวน์โหลด {toGet.map(m => m.name).join(', ')} (ต้องใช้พื้นที่ราว {c.need_gb} GB)</button>
+                  ดาวน์โหลด {[...(eng && !eng.installed && !eng.found ? [eng.name] : []), ...toGet.map(m => m.name)].join(', ')} (ต้องใช้พื้นที่ราว {c.need_gb + (eng && !eng.installed && !eng.found ? 1 : 0)} GB)</button>
               </>}
             </div>
           )

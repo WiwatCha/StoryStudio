@@ -72,7 +72,7 @@ def face_level(v: float | None) -> str:
 
 def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
                ui_dir: Path | None = None, translator=None, face_scorer=None, setup_get=None, tokens=None,
-               setup_places=None) -> FastAPI:
+               setup_places=None, setup_run=None) -> FastAPI:
     store = Store(Path(cfg["data_dir"]))
     full_cfg = {**config.defaults(config.home()), **cfg}
 
@@ -1122,7 +1122,7 @@ def create_app(cfg: dict, argv_for: Callable[[dict], list[str]] | None = None,
 
     home = cfg.get("home") or config.home()
     setup.routes(app, Path(home) if home else None, **({"get": setup_get} if setup_get else {}), tokens=tokens,
-                 places=setup_places)
+                 places=setup_places, **({"run": setup_run} if setup_run else {}), uv=cfg.get("uv", "uv"))
 
     app.mount("/files", StaticFiles(directory=store.root), name="files")
     dist = Path(ui_dir) if ui_dir else APP_DIR / "frontend" / "dist"

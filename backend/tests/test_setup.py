@@ -105,12 +105,23 @@ def hub_for_all():
     return FakeHub(files)
 
 
+def fake_run(argv, **kw):
+    """uv as the tests see it: `venv` leaves an env with the tested version of the runtime's package."""
+    if argv[1] == "venv":
+        env = Path(argv[-1])
+        for e in S.ENGINES.values():
+            if env.name == next(k for k, v in S.ENGINES.items() if v is e):
+                fake_env(env, e["pkg"], e["version"])
+    return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+
 @pytest.fixture
 def setup_client(tmp_path):
     tokens = {}
     hub = hub_for_all()
     app = create_app({"data_dir": str(tmp_path / "data"), "home": str(tmp_path)}, argv_for=lambda j: ["/usr/bin/true"],
-                     setup_get=hub, tokens=(lambda t: tokens.update(t=t), lambda: tokens.get("t")))
+                     setup_get=hub, tokens=(lambda t: tokens.update(t=t), lambda: tokens.get("t")), setup_places={},
+                     setup_run=fake_run)
     with TestClient(app) as c:
         c.hub, c.tokens = hub, tokens
         yield c
@@ -220,7 +231,8 @@ def test_hugging_face_cache_counts_as_found(tmp_path):
 def test_setup_api_lists_found_models_and_uses_them(tmp_path):
     dev = fake_model(tmp_path / "Downloads" / "whisper", {"config.json": 1, "weights.safetensors": 2 * GB})
     app = create_app({"data_dir": str(tmp_path / "data"), "home": str(tmp_path / "home")}, argv_for=lambda j: ["/usr/bin/true"],
-                     setup_get=hub_for_all(), tokens=(lambda t: None, lambda: None), setup_places={"whisper": [dev]})
+                     setup_get=hub_for_all(), tokens=(lambda t: None, lambda: None), setup_places={"whisper": [dev]},
+                     setup_run=fake_run)
     with TestClient(app) as c:
         m = next(m for p in c.get("/api/setup").json()["packs"] for m in p["models"] if m["id"] == "whisper")
         assert m["found"] == str(dev) and not m["installed"]
@@ -235,9 +247,53 @@ def test_install_skips_models_already_in_place(tmp_path):
     (dev / "mflux_model.json").write_text('{"repo_id": "Tongyi-MAI/Z-Image-Turbo"}')
     hub = hub_for_all()
     app = create_app({"data_dir": str(tmp_path / "data"), "home": str(tmp_path / "home")}, argv_for=lambda j: ["/usr/bin/true"],
-                     setup_get=hub, tokens=(lambda t: None, lambda: "hf_X"), setup_places={"zimage": [dev]})
+                     setup_get=hub, tokens=(lambda t: None, lambda: "hf_X"), setup_places={"zimage": [dev]}, setup_run=fake_run)
     with TestClient(app) as c:
         c.post("/api/setup/use", json={"model": "zimage"})
         c.post("/api/setup/install", json={"pack": "base", "accept": ["zimage", "flux3", "face"]})
         assert wait_idle(c)["ready"]
         assert not any("Z-Image" in u for u, _ in hub.calls)
+
+
+# --- model runtimes (Python envs): used in place when the version matches, else made fresh with uv --------------
+def fake_env(root: Path, pkg: str, ver: str, bins=()):
+    (root / "lib" / "python3.12" / "site-packages" / f"{pkg}-{ver}.dist-info").mkdir(parents=True)
+    (root / "bin").mkdir(parents=True, exist_ok=True)
+    for b in ("python", *bins):
+        (root / "bin" / b).write_text("")
+    return root
+
+
+def test_engine_in_place_only_with_the_tested_version(tmp_path):
+    good = fake_env(tmp_path / "zimg-env", "mflux", "0.24.0", ["mflux-generate-flux3-edit"])
+    old = fake_env(tmp_path / "old-env", "mflux", "0.21.0")
+    assert S.engine_version(good, "mflux") == "0.24.0"
+    home = tmp_path / "home"
+    assert S.find_engines(home, {"image": [old, good]}) == {"image": str(good)}
+    S.adopt_engine(home, "image", good)
+    assert (home / "engines" / "image").resolve() == good.resolve()
+    st = S.status(home, disk=lambda p: (1, 1, 1), mem=1, arm=True)
+    assert next(e for e in st["engines"] if e["id"] == "image")["installed"]
+
+
+def test_fresh_engine_is_made_with_uv_at_pinned_versions(tmp_path):
+    cmds = S.engine_cmds("image", tmp_path / "engines" / "image", uv="/app/uv")
+    assert cmds[0][:3] == ["/app/uv", "venv", "--python"] and cmds[0][3] == "3.12"
+    assert any("mflux==0.24.0" in c for c in cmds[1])
+    v = S.engine_cmds("video", tmp_path / "v", uv="uv")
+    assert any("dgrauet/ltx-2-mlx" in a and "@fb838fb" in a for c in v for a in c)
+
+
+def test_installing_a_pack_makes_its_engine_first(tmp_path):
+    ran = []
+    def run(argv, **kw):
+        ran.append(argv)
+        if argv[1] == "venv":  # what uv would leave behind
+            fake_env(Path(argv[-1]), "mflux", "0.24.0")
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+    app = create_app({"data_dir": str(tmp_path / "data"), "home": str(tmp_path / "home")}, argv_for=lambda j: ["/usr/bin/true"],
+                     setup_get=hub_for_all(), tokens=(lambda t: None, lambda: "hf_X"), setup_places={}, setup_run=run)
+    with TestClient(app) as c:
+        c.post("/api/setup/install", json={"pack": "base", "accept": ["zimage", "flux3", "face"]})
+        s = wait_idle(c)
+        assert s["ready"] and ran and ran[0][1] == "venv"

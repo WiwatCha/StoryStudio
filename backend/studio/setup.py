@@ -121,6 +121,8 @@ def find(home: Path, places: dict[str, list[Path]]) -> dict[str, str]:
     """Models not installed yet that are already on this Mac in a finished copy."""
     out = {}
     for mid, paths in places.items():
+        if mid not in DIRS:
+            continue
         if _installed(home, mid):
             continue
         for p in paths:
@@ -145,13 +147,76 @@ def adopt(home: Path, mid: str, path: Path) -> None:
     d.symlink_to(Path(path).resolve(), target_is_directory=True)
 
 
+# Model runtimes: one Python env each, at the versions this app was tested with.
+ENGINES = {
+    "image": {"name": "ตัววาดภาพ (mflux)", "pkg": "mflux", "version": "0.24.0", "install": ["mflux==0.24.0"],
+              "dev": "ECHOES of LUMEN Asset (M1)/zimg-env"},
+    "video": {"name": "ตัวทำวิดีโอ (ltx-2-mlx)", "pkg": "ltx_pipelines_mlx", "version": "0.18.0",
+              "install": ["ltx-core-mlx @ git+https://github.com/dgrauet/ltx-2-mlx@fb838fb#subdirectory=packages/ltx-core-mlx",
+                          "ltx-pipelines-mlx @ git+https://github.com/dgrauet/ltx-2-mlx@fb838fb#subdirectory=packages/ltx-pipelines-mlx"],
+              "dev": "MLX-VIDEO/ltx-2-mlx/.venv"},
+    "voice": {"name": "ตัวทำเสียง (mlx-audio)", "pkg": "mlx_audio", "version": "0.6.12", "install": ["mlx-audio==0.6.12"],
+              "dev": "StoryStudio-TTS/.venv"},
+}
+PACK_ENGINE = {"base": "image", "fast": "image", "video": "video", "voice": "voice"}
+
+
+def engine_version(env: Path, pkg: str) -> str | None:
+    for d in Path(env).glob(f"lib/python3*/site-packages/{pkg}-*.dist-info"):
+        return d.name[len(pkg) + 1:-len(".dist-info")]
+    return None
+
+
+def engine_places(downloads: Path = Path.home() / "Downloads") -> dict[str, list[Path]]:
+    return {eid: [downloads / e["dev"]] for eid, e in ENGINES.items()}
+
+
+def find_engines(home: Path, places: dict[str, list[Path]]) -> dict[str, str]:
+    """Runtimes not set up yet that are on this Mac at the tested version."""
+    out = {}
+    for eid, paths in places.items():
+        if eid not in ENGINES or engine_ok(home, eid):
+            continue
+        for p in paths:
+            if engine_version(p, ENGINES[eid]["pkg"]) == ENGINES[eid]["version"]:
+                out[eid] = str(p)
+                break
+    return out
+
+
+def engine_dir(home: Path, eid: str) -> Path:
+    return Path(home) / "engines" / eid
+
+
+def engine_ok(home: Path, eid: str) -> bool:
+    return engine_version(engine_dir(home, eid), ENGINES[eid]["pkg"]) == ENGINES[eid]["version"]
+
+
+def adopt_engine(home: Path, eid: str, env: Path) -> None:
+    if engine_version(env, ENGINES[eid]["pkg"]) != ENGINES[eid]["version"]:
+        raise ValueError(f"ต้องเป็น {ENGINES[eid]['pkg']} {ENGINES[eid]['version']}")
+    d = engine_dir(home, eid)
+    if d.is_symlink():
+        d.unlink()
+    elif d.exists():
+        shutil.rmtree(d)  # a half-made env of the app's own
+    d.parent.mkdir(parents=True, exist_ok=True)
+    d.symlink_to(Path(env).resolve(), target_is_directory=True)
+
+
+def engine_cmds(eid: str, env: Path, uv: str = "uv") -> list[list[str]]:
+    """uv commands that make a fresh runtime at the tested versions."""
+    return [[uv, "venv", "--python", "3.12", "--allow-existing", str(env)],
+            [uv, "pip", "install", "--python", str(Path(env) / "bin" / "python"), *ENGINES[eid]["install"]]]
+
+
 def _installed(home: Path, mid: str) -> bool:
     d = model_dir(home, mid)
     return d.is_symlink() and d.exists() or (d / DONE).exists()
 
 
 def status(home: Path, disk: Callable = shutil.disk_usage, mem: int | None = None, arm: bool | None = None,
-           places: dict[str, list[Path]] | None = None) -> dict:
+           places: dict[str, list[Path]] | None = None, engines: dict[str, list[Path]] | None = None) -> dict:
     """Every pack with what is installed (downloaded, or used in place) and what was found on this Mac, plus what
     the Mac has: free disk, RAM and whether it is Apple Silicon."""
     found = find(home, places) if places else {}
@@ -163,13 +228,19 @@ def status(home: Path, disk: Callable = shutil.disk_usage, mem: int | None = Non
             ms.append({k: v for k, v in m.items() if k != "urls"} | {
                 "installed": _installed(home, m["id"]), "in_place": str(d.resolve()) if d.is_symlink() else None,
                 "found": found.get(m["id"])})
-        packs.append({**{k: v for k, v in p.items() if k != "models"}, "models": ms,
-                      "gb": round(sum(m["gb"] for m in p["models"]), 1), "installed": all(m["installed"] for m in ms)})
+        eid = PACK_ENGINE[p["id"]]
+        packs.append({**{k: v for k, v in p.items() if k != "models"}, "models": ms, "engine": eid,
+                      "gb": round(sum(m["gb"] for m in p["models"]), 1),
+                      "installed": all(m["installed"] for m in ms) and engine_ok(home, eid)})
     Path(home).mkdir(parents=True, exist_ok=True)
     if mem is None:
         import psutil
         mem = psutil.virtual_memory().total
-    return {"packs": packs, "free_gb": round(disk(str(home))[2] / 2**30), "ram_gb": round(mem / 2**30),
+    efound = find_engines(home, engines) if engines else {}
+    eng = [{"id": eid, "name": e["name"], "version": e["version"], "installed": engine_ok(home, eid),
+            "in_place": str(engine_dir(home, eid).resolve()) if engine_dir(home, eid).is_symlink() else None,
+            "found": efound.get(eid)} for eid, e in ENGINES.items()]
+    return {"packs": packs, "engines": eng, "free_gb": round(disk(str(home))[2] / 2**30), "ram_gb": round(mem / 2**30),
             "apple_silicon": platform.machine() == "arm64" if arm is None else arm,
             "ready": all(p["installed"] for p in packs if p["required"])}
 
@@ -254,7 +325,7 @@ def load_token(run: Callable = subprocess.run) -> str | None:
 
 
 def routes(app, home: Path | None, get: Get = http_get, tokens: tuple[Callable, Callable] | None = None,
-           places: dict[str, list[Path]] | None = None) -> None:
+           places: dict[str, list[Path]] | None = None, run: Callable = subprocess.run, uv: str = "uv") -> None:
     """/api/setup for the installed app: status, licence-checked pack installs in a background thread, token."""
     import threading
 
@@ -268,7 +339,8 @@ def routes(app, home: Path | None, get: Get = http_get, tokens: tuple[Callable, 
     def setup_status():
         if not home:
             return {"packaged": False, "ready": True}
-        return {"packaged": True, **status(home, places=places if places is not None else default_places()), **state,
+        pl = places if places is not None else {**default_places(), **engine_places()}
+        return {"packaged": True, **status(home, places=pl, engines=pl), **state,
                 "has_token": bool(load())}
 
     @app.post("/api/setup/use")
@@ -277,9 +349,17 @@ def routes(app, home: Path | None, get: Get = http_get, tokens: tuple[Callable, 
         if not home:
             raise HTTPException(400, "ใช้ได้เฉพาะแอปที่ติดตั้งจาก .dmg")
         mid = body.get("model", "")
-        if mid not in DIRS:
+        if mid not in DIRS and mid not in ENGINES:
             raise HTTPException(404, "ไม่รู้จักโมเดลนี้")
-        path = body.get("path") or find(home, {mid: (places if places is not None else default_places()).get(mid, [])}).get(mid)
+        pl = places if places is not None else {**default_places(), **engine_places()}
+        if mid in ENGINES:
+            path = body.get("path") or find_engines(home, {mid: pl.get(mid, [])}).get(mid)
+            try:
+                adopt_engine(home, mid, Path(path or "/nonexistent"))
+            except ValueError as e:
+                raise HTTPException(400, f"ใช้ตัวนี้ไม่ได้: {e}")
+            return {"ok": True}
+        path = body.get("path") or find(home, {mid: pl.get(mid, [])}).get(mid)
         if not path:
             raise HTTPException(400, "ไม่พบโมเดลนี้ในเครื่อง")
         try:
@@ -316,6 +396,13 @@ def routes(app, home: Path | None, get: Get = http_get, tokens: tuple[Callable, 
 
         def work():
             try:
+                eid = PACK_ENGINE[p["id"]]
+                if not engine_ok(home, eid):
+                    state.update(model=eid, done=0, total=0)
+                    for argv in engine_cmds(eid, engine_dir(home, eid), uv):
+                        r = run(argv, capture_output=True, text=True)
+                        if r.returncode:
+                            raise RuntimeError(f"ติดตั้ง{ENGINES[eid]['name']}ไม่สำเร็จ: {(r.stderr or '').strip()[-300:]}")
                 for m in p["models"]:
                     if _installed(home, m["id"]):
                         continue  # downloaded before, or used in place

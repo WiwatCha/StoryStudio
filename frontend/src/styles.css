@@ -364,3 +364,5 @@ button.logo:hover, button.logo.on { background: var(--soft); }
 .pack .pick-folder input { flex: 1; }
 .pack .use-all { margin: 6px 0 10px; }
 .pack label.check { position: static; background: none; color: inherit; width: auto; height: auto; display: flex; border-radius: 0; font-weight: 400; margin: 8px 0; }
+.pack .engine-line { font-size: 14px; padding: 6px 0; border-bottom: 1px dashed var(--line); margin-bottom: 4px; }
+.pack .found { white-space: nowrap; display: inline-block; }

@@ -39,6 +39,7 @@ export default function App() {
   const live = useLive()
   const [setup, reloadSetup] = useSetup()
   const needSetup = !!setup?.packaged && !setup.ready
+  useEffect(() => { if (needSetup) setTab('setup') }, [needSetup])  // stay on setup until the user leaves it, so optional packs can follow
   const rev = live?.rev
   const onError = useCallback((e: unknown) => {
     const text = e instanceof Error ? e.message : String(e)
