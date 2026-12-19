@@ -79,7 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             DispatchQueue.main.async {
                 guard let self, self.server != nil else { return }  // nil: we asked it to stop
                 self.server = nil
-                self.web.loadHTMLString(self.page("เซิร์ฟเวอร์หยุดทำงาน (รหัส \(proc.terminationStatus)) ดูรายละเอียดที่ ~/Library/Application Support/Story Studio/logs/server.log แล้วเปิดแอปใหม่"), baseURL: nil)
+                let last = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").last.map(String.init) ?? ""
+                let text = proc.terminationStatus == 3 ? last  // another server holds the stories: say which and how
+                    : "เซิร์ฟเวอร์หยุดทำงาน (รหัส \(proc.terminationStatus)) ดูรายละเอียดที่ \(log.path) แล้วเปิดแอปใหม่"
+                self.web.loadHTMLString(self.page(text), baseURL: nil)
             }
         }
         do { try p.run() } catch {

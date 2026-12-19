@@ -15,6 +15,10 @@ echo "กำลังเปิด Story Studio… (ปิดหน้าต่�
 uv sync --project backend -q || { echo "ติดตั้งส่วนประกอบไม่สำเร็จ"; read -k1; exit 1; }
 backend/.venv/bin/uvicorn --factory studio.app:create_default --host 127.0.0.1 --port $PORT --app-dir backend &
 SERVER=$!
+for i in {1..20}; do curl -s "http://127.0.0.1:$PORT/api/meta" | grep -q '"sizes"' && break; kill -0 $SERVER 2>/dev/null || break; sleep 0.5; done
+if ! kill -0 $SERVER 2>/dev/null; then
+  wait $SERVER; [[ $? == 3 ]] && echo "\nปิดแอป Story Studio ก่อน แล้วเปิด start.command ใหม่"; read -k1; exit 1
+fi
 caffeinate -ims -w $SERVER &
 # Closing this window sends HUP: stop the server cleanly so the running job is requeued and its model stops.
 stop_server() { kill -TERM $SERVER 2>/dev/null; wait $SERVER 2>/dev/null; exit 0 }

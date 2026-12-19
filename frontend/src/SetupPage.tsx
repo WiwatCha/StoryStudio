@@ -6,7 +6,7 @@ type Model = { id: string; name: string; use: string; gb: number; licence: strin
 type Pack = { id: string; name: string; about: string; required: boolean; gb: number; installed: boolean; models: Model[]; engine: string }
 type Engine = { id: string; name: string; version: string; installed: boolean; in_place?: string | null; found?: string | null }
 export type Setup = { packaged: boolean; ready: boolean; packs?: Pack[]; engines?: Engine[]; free_gb?: number; ram_gb?: number; apple_silicon?: boolean
-  installing?: string | null; model?: string | null; done?: number; total?: number; error?: string | null; need_login?: boolean; has_token?: boolean }
+  data_dir?: string | null; data_backup?: string | null; installing?: string | null; model?: string | null; done?: number; total?: number; error?: string | null; need_login?: boolean; has_token?: boolean }
 
 export function useSetup() {
   const [s, setS] = useState<Setup | null>(null)
@@ -35,6 +35,8 @@ export default function SetupPage({ s, reload, onError, done }: { s: Setup; relo
           <span className={'chip ' + (s.apple_silicon ? 'ready' : 'draft')}>{s.apple_silicon ? '✓ Mac ชิป Apple' : '✕ ไม่ใช่ Mac ชิป Apple'}</span>
           <span className="chip">RAM {s.ram_gb} GB</span><span className="chip">ว่าง {s.free_gb} GB</span>
         </div>
+        {s.data_backup && <p className="small">📚 ใช้เรื่องและตัวละครชุดเดิมที่ <code>{s.data_dir}</code> สำรองไว้ก่อนแล้วที่ <code>{s.data_backup}</code>
+          <br /><span className="muted">อย่าเปิด start.command พร้อมกับแอปนี้ ถ้าเปิดซ้อน ตัวที่เปิดทีหลังจะแจ้งเตือนแล้วปิดตัวเอง</span></p>}
         {s.ready && <button className="primary" onClick={done}>เริ่มใช้ Story Studio →</button>}
       </div>
       {s.error && <div className="warn">⚠️ {s.error}</div>}

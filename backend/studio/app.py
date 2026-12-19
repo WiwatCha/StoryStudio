@@ -5,6 +5,7 @@ Run: uvicorn --factory studio.app:create_default --port 8790
 import asyncio
 import os
 import signal
+import sys
 import fcntl
 import json
 import subprocess
@@ -21,7 +22,7 @@ import psutil
 from fastapi import Body, FastAPI, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
-from . import config, engines, prompts, setup, voice
+from . import datalock, config, engines, prompts, setup, voice
 from .translate import Translator, has_thai
 from .jobs import JobQueue
 from .store import Store
@@ -74,7 +75,16 @@ def create_default() -> FastAPI:
     h = config.home()
     if h:
         h.mkdir(parents=True, exist_ok=True)
-    return create_app(config.load(h / "config.json", h) if h else config.load(APP_DIR / "config.json"))
+        config.adopt_old_data(h, config.OLD_DATA)  # stories made with start.command carry over (after a backup)
+    cfg = config.load(h / "config.json", h) if h else config.load(APP_DIR / "config.json")
+    try:
+        lock = datalock.acquire(Path(cfg["data_dir"]))
+    except datalock.Busy as e:
+        print(datalock.busy_message(e.pid), flush=True)
+        sys.exit(3)
+    app = create_app(cfg)
+    app.state.datalock = lock  # held while this server runs
+    return app
 
 
 def face_level(v: float | None) -> str:

@@ -324,6 +324,13 @@ def load_token(run: Callable = subprocess.run) -> str | None:
     return r.stdout.strip() or None if r.returncode == 0 else None
 
 
+def _data_info(home: Path) -> dict:
+    """Where the app keeps stories and characters, and the backup made when it took over the old folder."""
+    f = Path(home) / "config.json"
+    c = json.loads(f.read_text()) if f.exists() else {}
+    return {"data_dir": c.get("data_dir"), "data_backup": c.get("data_backup")}
+
+
 def routes(app, home: Path | None, get: Get = http_get, tokens: tuple[Callable, Callable] | None = None,
            places: dict[str, list[Path]] | None = None, run: Callable = subprocess.run, uv: str = "uv") -> None:
     """/api/setup for the installed app: status, licence-checked pack installs in a background thread, token."""
@@ -341,7 +348,7 @@ def routes(app, home: Path | None, get: Get = http_get, tokens: tuple[Callable, 
             return {"packaged": False, "ready": True}
         pl = places if places is not None else {**default_places(), **engine_places()}
         return {"packaged": True, **status(home, places=pl, engines=pl), **state,
-                "has_token": bool(load())}
+                "has_token": bool(load()), **_data_info(home)}
 
     @app.post("/api/setup/use")
     def setup_use(body: dict = Body(...)):

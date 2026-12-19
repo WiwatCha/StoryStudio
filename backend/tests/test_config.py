@@ -53,7 +53,8 @@ def test_packaged_defaults_live_in_the_app_home(tmp_path):
 
 
 def test_create_default_reads_config_from_the_app_home(tmp_path, monkeypatch):
-    from studio import app as A
+    from studio import app as A, config
+    monkeypatch.setattr(config, "OLD_DATA", [])  # never the real stories on this Mac
     monkeypatch.setenv("STUDIO_HOME", str(tmp_path))
     A.create_default()
     import json

@@ -297,3 +297,14 @@ def test_installing_a_pack_makes_its_engine_first(tmp_path):
         c.post("/api/setup/install", json={"pack": "base", "accept": ["zimage", "flux3", "face"]})
         s = wait_idle(c)
         assert s["ready"] and ran and ran[0][1] == "venv"
+
+
+def test_setup_says_where_the_stories_are(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.json").write_text(json.dumps({"data_dir": "/x/studio_data", "data_backup": "/x/studio_data-backup-1"}))
+    app = create_app({"data_dir": str(tmp_path / "data"), "home": str(home)}, argv_for=lambda j: ["/usr/bin/true"],
+                     setup_get=hub_for_all(), tokens=(lambda t: None, lambda: None), setup_places={}, setup_run=fake_run)
+    with TestClient(app) as c:
+        s = c.get("/api/setup").json()
+        assert s["data_dir"] == "/x/studio_data" and s["data_backup"] == "/x/studio_data-backup-1"

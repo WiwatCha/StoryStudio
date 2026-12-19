@@ -75,3 +75,26 @@ def load(path: Path, home: Path | None = None) -> dict:
     path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
     # config.example.json uses ~ so it fits any Mac
     return {k: str(Path(v).expanduser()) if isinstance(v, str) and v.startswith("~") else v for k, v in cfg.items()}
+
+
+OLD_DATA = [Path.home() / "Downloads" / "StoryStudio-App" / "studio_data"]  # where start.command keeps its stories
+
+
+def adopt_old_data(home: Path, places: list[Path] = OLD_DATA, now: str | None = None) -> dict:
+    """The installed app's first start: if stories made with start.command are on this Mac, use that folder in
+    place (after one backup copy beside it), so the stories and characters carry over. A data folder already set
+    in the app's config.json is never changed."""
+    import shutil
+    import time
+    f = Path(home) / "config.json"
+    saved = json.loads(f.read_text()) if f.exists() else {}
+    if saved.get("data_dir"):
+        return saved
+    old = next((Path(p) for p in places if (Path(p) / "projects").is_dir() or (Path(p) / "characters").is_dir()), None)
+    if not old:
+        return saved
+    backup = old.parent / f"{old.name}-backup-{now or time.strftime('%Y%m%d-%H%M')}"
+    shutil.copytree(old, backup, ignore=shutil.ignore_patterns(".studio.lock"))
+    saved |= {"data_dir": str(old), "data_backup": str(backup)}
+    f.write_text(json.dumps(saved, indent=2, ensure_ascii=False))
+    return saved
