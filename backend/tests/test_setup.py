@@ -7,14 +7,14 @@ import pytest
 from studio import setup as S
 
 
-def test_packs_base_is_required_and_needs_no_login():
+def test_packs_base_is_required_and_uses_flux3():
     ids = [p["id"] for p in S.PACKS]
-    assert ids[0] == "base" and set(ids) >= {"base", "flux3", "video", "voice"}
+    assert ids[0] == "base" and set(ids) >= {"base", "fast", "video", "voice"}
     base = S.pack("base")
-    assert base["required"] and not any(m.get("gated") for m in base["models"])
-    assert {m["id"] for m in base["models"]} >= {"zimage", "flux2", "face"}  # characters, shots, face scores
+    assert base["required"] and {m["id"] for m in base["models"]} >= {"zimage", "flux3", "face"}  # characters, shots, faces
+    assert next(m for m in base["models"] if m["id"] == "flux3")["gated"]  # the user's own HF login
+    assert not any(m.get("gated") for m in S.pack("fast")["models"])
     assert all(m["licence"] and m["licence_url"].startswith("https://") for p in S.PACKS for m in p["models"])
-    assert S.pack("flux3")["models"][0]["gated"] and not S.pack("flux3")["required"]
     assert not any("higgs" in m["id"] for p in S.PACKS for m in p["models"])
 
 
@@ -24,7 +24,7 @@ def test_status_marks_finished_models_and_reports_free_disk(tmp_path):
     st = S.status(tmp_path, disk=lambda p: (500 * 2**30, 100 * 2**30, 400 * 2**30), mem=32 * 2**30, arm=True)
     base = next(p for p in st["packs"] if p["id"] == "base")
     assert next(m for m in base["models"] if m["id"] == "face")["installed"]
-    assert not base["installed"]  # Z-Image and FLUX.2 not there yet
+    assert not base["installed"]  # Z-Image and FLUX 3 not there yet
     assert st["free_gb"] == 400 and st["ram_gb"] == 32 and st["apple_silicon"]
     assert st["ready"] is False
 
@@ -36,7 +36,7 @@ class FakeHub:
 
     def __call__(self, url, headers):
         self.calls.append((url, dict(headers)))
-        if self.gated and "Authorization" not in headers:
+        if self.gated and self.gated in url and "Authorization" not in headers:
             return 401, {}, iter([])
         if "/api/models/" in url:
             body = json.dumps([{"type": "file", "path": k, "size": len(v)} for k, v in self.files.items()]).encode()
@@ -66,7 +66,7 @@ def test_download_resumes_a_part_file_and_skips_finished_ones(tmp_path):
 
 
 def test_gated_model_asks_for_the_users_token_and_never_shows_it(tmp_path):
-    hub = FakeHub({"w.bin": b"x"}, gated=True)
+    hub = FakeHub({"w.bin": b"x"}, gated="bfl/flux")
     with pytest.raises(S.NeedsLogin) as e:
         S.download({"id": "flux3", "repo": "bfl/flux", "gated": True}, tmp_path, get=hub)
     assert "huggingface.co/bfl/flux" in str(e.value)
@@ -136,6 +136,7 @@ def test_install_needs_the_licences_accepted_first(setup_client):
 
 
 def test_install_a_pack_downloads_its_models(setup_client, tmp_path):
+    setup_client.tokens["t"] = "hf_X"  # FLUX 3 is gated
     ids = [m["id"] for m in S.pack("base")["models"]]
     assert setup_client.post("/api/setup/install", json={"pack": "base", "accept": ids}).status_code == 200
     s = wait_idle(setup_client)
@@ -144,8 +145,8 @@ def test_install_a_pack_downloads_its_models(setup_client, tmp_path):
 
 
 def test_gated_pack_without_a_token_says_how_to_sign_in(setup_client):
-    setup_client.hub.gated = True
-    setup_client.post("/api/setup/install", json={"pack": "flux3", "accept": ["flux3"]})
+    setup_client.hub.gated = "flux-3-image-klein"
+    setup_client.post("/api/setup/install", json={"pack": "base", "accept": ["zimage", "flux3", "face"]})
     s = wait_idle(setup_client)
     assert "huggingface.co/black-forest-labs/flux-3-image-klein" in s["error"] and s["need_login"]
 
@@ -161,3 +162,82 @@ def test_source_checkout_has_no_setup(tmp_path):
     app = create_app({"data_dir": str(tmp_path / "data")}, argv_for=lambda j: ["/usr/bin/true"])
     with TestClient(app) as c:
         assert c.get("/api/setup").json() == {"packaged": False, "ready": True}
+
+
+# --- models already on this Mac are used where they are, never copied or downloaded again -----------------------
+def fake_model(path: Path, files: dict[str, int]):
+    for name, size in files.items():
+        f = path / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, "wb") as h:
+            h.truncate(size)  # sparse: takes no real disk
+    return path
+
+
+GB = 2**30
+
+
+def test_verify_checks_the_files_and_the_size(tmp_path):
+    ok = fake_model(tmp_path / "flux3", {"mflux_model.json": 0, "transformer/0.safetensors": 9 * GB})
+    (ok / "mflux_model.json").write_text('{"upstream": {"repo_id": "black-forest-labs/flux-3-image-klein"}}')
+    assert S.verify("flux3", ok) == (True, "")
+    wrong = fake_model(tmp_path / "other", {"mflux_model.json": 0, "transformer/0.safetensors": 9 * GB})
+    (wrong / "mflux_model.json").write_text('{"repo_id": "black-forest-labs/FLUX.2-klein-4B"}')
+    assert S.verify("flux3", wrong)[0] is False  # a different model
+    small = fake_model(tmp_path / "ltx", {"config.json": 1, "connector.safetensors": 1, "transformer-distilled.safetensors": GB,
+                                          "vae_decoder.safetensors": 1})
+    ok2, why = S.verify("ltx", small)
+    assert not ok2 and "GB" in why  # half-downloaded
+
+
+def test_found_models_are_linked_in_place(tmp_path):
+    dev = fake_model(tmp_path / "Downloads" / "models-tts" / "VoxCPM2-8bit", {"config.json": 1, "model.safetensors": 3 * GB})
+    home = tmp_path / "home"
+    found = S.find(home, places={"voxcpm": [dev, tmp_path / "nowhere"]})
+    assert found == {"voxcpm": str(dev)}
+    S.adopt(home, "voxcpm", dev)
+    link = S.model_dir(home, "voxcpm")
+    assert link.is_symlink() and link.resolve() == dev.resolve()
+    assert not (dev / S.DONE).exists()  # nothing written into the user's own model folder
+    st = S.status(home, disk=lambda p: (1, 1, 1), mem=1, arm=True)
+    m = next(m for p in st["packs"] for m in p["models"] if m["id"] == "voxcpm")
+    assert m["installed"] and m["in_place"] == str(dev)
+
+
+def test_adopt_refuses_a_folder_that_fails_the_check(tmp_path):
+    bad = fake_model(tmp_path / "w", {"config.json": 1})
+    with pytest.raises(ValueError):
+        S.adopt(tmp_path / "home", "whisper", bad)
+
+
+def test_hugging_face_cache_counts_as_found(tmp_path):
+    snap = fake_model(tmp_path / "hub" / "models--mlx-community--whisper-large-v3-turbo" / "snapshots" / "abc",
+                      {"config.json": 1, "weights.safetensors": 2 * GB})
+    places = S.default_places(cache=tmp_path / "hub", dev={})
+    assert snap in places["whisper"]
+
+
+def test_setup_api_lists_found_models_and_uses_them(tmp_path):
+    dev = fake_model(tmp_path / "Downloads" / "whisper", {"config.json": 1, "weights.safetensors": 2 * GB})
+    app = create_app({"data_dir": str(tmp_path / "data"), "home": str(tmp_path / "home")}, argv_for=lambda j: ["/usr/bin/true"],
+                     setup_get=hub_for_all(), tokens=(lambda t: None, lambda: None), setup_places={"whisper": [dev]})
+    with TestClient(app) as c:
+        m = next(m for p in c.get("/api/setup").json()["packs"] for m in p["models"] if m["id"] == "whisper")
+        assert m["found"] == str(dev) and not m["installed"]
+        assert c.post("/api/setup/use", json={"model": "whisper"}).status_code == 200
+        m = next(m for p in c.get("/api/setup").json()["packs"] for m in p["models"] if m["id"] == "whisper")
+        assert m["installed"] and m["in_place"] == str(dev)
+        assert c.post("/api/setup/use", json={"model": "whisper", "path": str(tmp_path)}).status_code == 400
+
+
+def test_install_skips_models_already_in_place(tmp_path):
+    dev = fake_model(tmp_path / "zi", {"mflux_model.json": 0, "transformer/0.safetensors": 6 * GB})
+    (dev / "mflux_model.json").write_text('{"repo_id": "Tongyi-MAI/Z-Image-Turbo"}')
+    hub = hub_for_all()
+    app = create_app({"data_dir": str(tmp_path / "data"), "home": str(tmp_path / "home")}, argv_for=lambda j: ["/usr/bin/true"],
+                     setup_get=hub, tokens=(lambda t: None, lambda: "hf_X"), setup_places={"zimage": [dev]})
+    with TestClient(app) as c:
+        c.post("/api/setup/use", json={"model": "zimage"})
+        c.post("/api/setup/install", json={"pack": "base", "accept": ["zimage", "flux3", "face"]})
+        assert wait_idle(c)["ready"]
+        assert not any("Z-Image" in u for u, _ in hub.calls)

@@ -343,3 +343,24 @@ button.logo:hover, button.logo.on { background: var(--soft); }
 .tl-clip.music { background: #a8803b; cursor: default; }
 .tl-clip.empty { background: transparent; color: var(--muted); border: 1px dashed var(--muted); box-shadow: none; justify-content: center; }
 .tl-none { font-size: 12px; padding-left: 10px; line-height: 40px; }
+
+/* first-run setup of the installed app */
+.setup .mac-info { gap: 8px; margin: 10px 0; }
+.pack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+.pack .grow { flex: 1; }
+.pack.done { opacity: .85; }
+.pack .models { padding-left: 0; list-style: none; line-height: 1.6; font-size: 14px; }
+.pack .models li { margin-bottom: 8px; }
+.pack .terms { color: var(--muted); }
+.pack .login { background: var(--soft); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.pack .login input { flex: 1; }
+.pack .dl .bar { height: 8px; border-radius: 4px; background: var(--soft); overflow: hidden; margin: 6px 0; }
+.pack .dl .bar i { display: block; height: 100%; background: var(--accent); transition: width .5s; }
+.small { font-size: 13px; }
+.pack .found { margin-left: 6px; font-size: 12px; }
+.pack .found-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
+.pack .found-row .path { word-break: break-all; }
+.pack .pick-folder summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.pack .pick-folder input { flex: 1; }
+.pack .use-all { margin: 6px 0 10px; }
+.pack label.check { position: static; background: none; color: inherit; width: auto; height: auto; display: flex; border-radius: 0; font-weight: 400; margin: 8px 0; }

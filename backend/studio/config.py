@@ -27,7 +27,7 @@ def packaged(h: Path) -> dict:
         "flux2_model": str(m / "flux2-klein-4b"),
         "flux3_model": str(m / "flux3-klein"),
         "flux3_float16": True,
-        "edit_engine": "flux2",  # Apache-2.0 and no Hugging Face login; FLUX 3 is the optional best-quality pack
+        "edit_engine": "flux3",  # TUM's choice (own use): best faces; FLUX.2 Klein 4B is the optional fast pack
         "ltx_model": str(m / "ltx-2.3"),
         "tts_model": str(m / "voxcpm2-8bit"),
         "higgs_model": "",

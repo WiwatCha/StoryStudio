@@ -21,28 +21,28 @@ APACHE = ("Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0")
 # mflux-save, so the download is larger than gb. verify: source repo still to be confirmed before release.
 PACKS: list[dict] = [
     {"id": "base", "name": "ภาพนิ่ง", "required": True,
-     "about": "สร้างตัวละครและวาดภาพทุกช็อต ใช้ได้ทันทีไม่ต้องมีบัญชี Hugging Face",
+     "about": "สร้างตัวละครและวาดภาพทุกช็อต ต้องมีบัญชี Hugging Face และ token ของคุณเองสำหรับ FLUX 3",
      "models": [
          {"id": "zimage", "name": "Z-Image Turbo", "use": "ภาพต้นแบบตัวละคร", "repo": "Tongyi-MAI/Z-Image-Turbo",
           "gb": 5.5, "convert": "q4", "licence": APACHE[0], "licence_url": APACHE[1]},
-         {"id": "flux2", "name": "FLUX.2 Klein 4B", "use": "วาดช็อตจากภาพต้นแบบ", "repo": "black-forest-labs/FLUX.2-klein-4B",
-          "gb": 4.3, "convert": "q4", "licence": APACHE[0], "licence_url": APACHE[1]},
+         {"id": "flux3", "name": "FLUX 3 Image Klein", "use": "วาดช็อต หน้าเหมือนตัวละครที่สุด", "repo": "black-forest-labs/flux-3-image-klein",
+          "gb": 9.2, "convert": "q8", "gated": True, "licence": "FLUX Kommunity License",
+          "licence_url": "https://huggingface.co/black-forest-labs/flux-3-image-klein",
+          "terms": "ต้องกดยอมรับเงื่อนไขบน Hugging Face เอง ตรวจเนื้อหาที่สร้าง และบอกผู้ชมว่าสร้างด้วย AI"},
          {"id": "face", "name": "YuNet + SFace (OpenCV Zoo)", "use": "ให้คะแนนความเหมือนของหน้า", "gb": 0.04,
           "urls": ["https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
                    "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx"],
           "licence": "MIT (YuNet) · Apache-2.0 (SFace)", "licence_url": "https://github.com/opencv/opencv_zoo"},
      ]},
-    {"id": "flux3", "name": "คุณภาพสูงสุด (FLUX 3)", "required": False,
-     "about": "หน้าเหมือนตัวละครมากที่สุด ต้องกดยอมรับเงื่อนไขบน Hugging Face และใช้ token ของคุณเอง",
+    {"id": "fast", "name": "วาดเร็ว (FLUX.2 Klein 4B)", "required": False,
+     "about": "ทางเลือกที่เร็วกว่าราว 2 เท่า หน้าเหมือนน้อยกว่า FLUX 3 ไม่ต้องใช้ token",
      "models": [
-         {"id": "flux3", "name": "FLUX 3 Image Klein", "use": "วาดช็อตคุณภาพสูง", "repo": "black-forest-labs/flux-3-image-klein",
-          "gb": 9.2, "convert": "q8", "gated": True, "licence": "FLUX Kommunity License",
-          "licence_url": "https://huggingface.co/black-forest-labs/flux-3-image-klein",
-          "terms": "ใช้เชิงพาณิชย์ได้ฟรีเมื่อรายได้ไม่เกิน 5 ล้านดอลลาร์ต่อปี ต้องตรวจเนื้อหาที่สร้าง และบอกผู้ชมว่าสร้างด้วย AI"}]},
+         {"id": "flux2", "name": "FLUX.2 Klein 4B", "use": "วาดช็อตแบบเร็ว", "repo": "black-forest-labs/FLUX.2-klein-4B",
+          "gb": 4.3, "convert": "q4", "licence": APACHE[0], "licence_url": APACHE[1]}]},
     {"id": "video", "name": "วิดีโอ", "required": False,
      "about": "ทำให้แต่ละช็อตเคลื่อนไหว ใช้ RAM สูงสุดราว 16 GB",
      "models": [
-         {"id": "ltx", "name": "LTX-2.3 (MLX q4)", "use": "ภาพนิ่ง → วิดีโอ", "repo": "dgrauet/ltx-2.3-mlx-q4", "verify": True,
+         {"id": "ltx", "name": "LTX-2.3 (MLX q4)", "use": "ภาพนิ่ง → วิดีโอ", "repo": "dgrauet/ltx-2.3-mlx-q4",
           "gb": 19, "licence": "LTX-2 Community License", "licence_url": "https://huggingface.co/Lightricks/LTX-2.3",
           "terms": "ใช้เชิงพาณิชย์ได้ฟรีเมื่อรายได้ไม่เกิน 10 ล้านดอลลาร์ต่อปี ต้องบอกว่าเป็นเนื้อหาที่เครื่องสร้าง"}]},
     {"id": "voice", "name": "เสียงพากย์", "required": False,
@@ -71,12 +71,98 @@ def model_dir(home: Path, mid: str) -> Path:
     return Path(home) / "models" / DIRS[mid]
 
 
-def status(home: Path, disk: Callable = shutil.disk_usage, mem: int | None = None, arm: bool | None = None) -> dict:
-    """Every pack with what is installed, plus what the Mac has: free disk, RAM and whether it is Apple Silicon."""
+# What a finished copy of each model holds; mflux folders must also name the model's own repo.
+CHECK = {"zimage": ["mflux_model.json", "transformer"], "flux2": ["mflux_model.json", "transformer"],
+         "flux3": ["mflux_model.json", "transformer"], "face": ["face_detection_yunet_2023mar.onnx", "face_recognition_sface_2021dec.onnx"],
+         "ltx": ["config.json", "connector.safetensors", "transformer-distilled.safetensors", "vae_decoder.safetensors"],
+         "voxcpm": ["config.json", "model.safetensors"], "whisper": ["config.json", "weights.safetensors"]}
+DEV_KEYS = {"zimage": "zimage_model", "flux2": "flux2_model", "flux3": "flux3_model", "face": "face_models",
+            "ltx": "ltx_model", "voxcpm": "tts_model", "whisper": "whisper_model"}
+
+
+def _model(mid: str) -> dict:
+    return next(m for p in PACKS for m in p["models"] if m["id"] == mid)
+
+
+def _size(path: Path) -> int:
+    return sum(f.stat().st_size for f in Path(path).rglob("*") if f.is_file())
+
+
+def verify(mid: str, path: Path) -> tuple[bool, str]:
+    """Whether `path` holds a finished copy of model `mid`: its files, its repo (mflux folders) and most of its size."""
+    path, m = Path(path), _model(mid)
+    missing = [f for f in CHECK[mid] if not (path / f).exists()]
+    if missing:
+        return False, f"ไม่พบ {', '.join(missing)}"
+    if (path / "mflux_model.json").exists() and m["repo"] not in (path / "mflux_model.json").read_text():
+        return False, f"เป็นโมเดลอื่น ไม่ใช่ {m['name']}"
+    gb = _size(path) / 2**30
+    if gb < 0.8 * m["gb"]:
+        return False, f"ไฟล์ไม่ครบ: มี {gb:.1f} GB ควรมีราว {m['gb']} GB"
+    return True, ""
+
+
+def default_places(cache: Path = Path.home() / ".cache" / "huggingface" / "hub", dev: dict | None = None) -> dict[str, list[Path]]:
+    """Where a model may already be on this Mac: the source-checkout paths, then the Hugging Face cache
+    (models used as downloaded, not ones converted by mflux)."""
+    if dev is None:
+        from . import config
+        dev = config.defaults()
+    out: dict[str, list[Path]] = {}
+    for mid, key in DEV_KEYS.items():
+        m = _model(mid)
+        out[mid] = [Path(dev[key])] if dev.get(key) else []
+        if m.get("repo") and not m.get("convert"):
+            out[mid] += sorted((Path(cache) / f"models--{m['repo'].replace('/', '--')}" / "snapshots").glob("*"))
+    return out
+
+
+def find(home: Path, places: dict[str, list[Path]]) -> dict[str, str]:
+    """Models not installed yet that are already on this Mac in a finished copy."""
+    out = {}
+    for mid, paths in places.items():
+        if _installed(home, mid):
+            continue
+        for p in paths:
+            if p.is_dir() and verify(mid, p)[0]:
+                out[mid] = str(p)
+                break
+    return out
+
+
+def adopt(home: Path, mid: str, path: Path) -> None:
+    """Use a model where it already is: a link from the app's model folder. Nothing is copied, and nothing is
+    written into the user's folder."""
+    ok, why = verify(mid, path)
+    if not ok:
+        raise ValueError(why)
+    d = model_dir(home, mid)
+    if d.is_symlink():
+        d.unlink()
+    elif d.exists():
+        raise ValueError("มีการดาวน์โหลดค้างอยู่ในโฟลเดอร์ของแอป")
+    d.parent.mkdir(parents=True, exist_ok=True)
+    d.symlink_to(Path(path).resolve(), target_is_directory=True)
+
+
+def _installed(home: Path, mid: str) -> bool:
+    d = model_dir(home, mid)
+    return d.is_symlink() and d.exists() or (d / DONE).exists()
+
+
+def status(home: Path, disk: Callable = shutil.disk_usage, mem: int | None = None, arm: bool | None = None,
+           places: dict[str, list[Path]] | None = None) -> dict:
+    """Every pack with what is installed (downloaded, or used in place) and what was found on this Mac, plus what
+    the Mac has: free disk, RAM and whether it is Apple Silicon."""
+    found = find(home, places) if places else {}
     packs = []
     for p in PACKS:
-        ms = [{k: v for k, v in m.items() if k not in ("urls",)} | {"installed": (model_dir(home, m["id"]) / DONE).exists()}
-              for m in p["models"]]
+        ms = []
+        for m in p["models"]:
+            d = model_dir(home, m["id"])
+            ms.append({k: v for k, v in m.items() if k != "urls"} | {
+                "installed": _installed(home, m["id"]), "in_place": str(d.resolve()) if d.is_symlink() else None,
+                "found": found.get(m["id"])})
         packs.append({**{k: v for k, v in p.items() if k != "models"}, "models": ms,
                       "gb": round(sum(m["gb"] for m in p["models"]), 1), "installed": all(m["installed"] for m in ms)})
     Path(home).mkdir(parents=True, exist_ok=True)
@@ -167,7 +253,8 @@ def load_token(run: Callable = subprocess.run) -> str | None:
     return r.stdout.strip() or None if r.returncode == 0 else None
 
 
-def routes(app, home: Path | None, get: Get = http_get, tokens: tuple[Callable, Callable] | None = None) -> None:
+def routes(app, home: Path | None, get: Get = http_get, tokens: tuple[Callable, Callable] | None = None,
+           places: dict[str, list[Path]] | None = None) -> None:
     """/api/setup for the installed app: status, licence-checked pack installs in a background thread, token."""
     import threading
 
@@ -181,7 +268,25 @@ def routes(app, home: Path | None, get: Get = http_get, tokens: tuple[Callable, 
     def setup_status():
         if not home:
             return {"packaged": False, "ready": True}
-        return {"packaged": True, **status(home), **state, "has_token": bool(load())}
+        return {"packaged": True, **status(home, places=places if places is not None else default_places()), **state,
+                "has_token": bool(load())}
+
+    @app.post("/api/setup/use")
+    def setup_use(body: dict = Body(...)):
+        """Use a model already on this Mac: the one found, or a folder the user chose."""
+        if not home:
+            raise HTTPException(400, "ใช้ได้เฉพาะแอปที่ติดตั้งจาก .dmg")
+        mid = body.get("model", "")
+        if mid not in DIRS:
+            raise HTTPException(404, "ไม่รู้จักโมเดลนี้")
+        path = body.get("path") or find(home, {mid: (places if places is not None else default_places()).get(mid, [])}).get(mid)
+        if not path:
+            raise HTTPException(400, "ไม่พบโมเดลนี้ในเครื่อง")
+        try:
+            adopt(home, mid, Path(path).expanduser())
+        except ValueError as e:
+            raise HTTPException(400, f"ใช้โฟลเดอร์นี้ไม่ได้: {e}")
+        return {"ok": True}
 
     @app.post("/api/setup/token")
     def setup_token(body: dict = Body(...)):
@@ -212,6 +317,8 @@ def routes(app, home: Path | None, get: Get = http_get, tokens: tuple[Callable, 
         def work():
             try:
                 for m in p["models"]:
+                    if _installed(home, m["id"]):
+                        continue  # downloaded before, or used in place
                     state.update(model=m["id"], done=0, total=0)
                     download(m, model_dir(home, m["id"]), get=get, token=load() if m.get("gated") else None,
                              progress=lambda d, t: state.update(done=d, total=t))

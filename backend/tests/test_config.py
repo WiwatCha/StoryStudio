@@ -48,7 +48,7 @@ def test_packaged_defaults_live_in_the_app_home(tmp_path):
     paths = {k: v for k, v in d.items() if k.endswith(("_bin", "_model", "_python", "_models")) and k not in ("translate_model", "lms_bin") and v}  # LM Studio stays optional, used only if installed
     assert paths and all(v.startswith(str(tmp_path)) for v in paths.values()), paths
     assert d["data_dir"] == str(tmp_path / "data")
-    assert d["edit_engine"] == "flux2"  # Apache-2.0, needs no Hugging Face login; FLUX 3 is an optional pack
+    assert d["edit_engine"] == "flux3"  # TUM's choice: best faces; FLUX.2 Klein 4B is the optional fast pack
     assert d["higgs_model"] == ""  # never offered in the installed app
 
 
